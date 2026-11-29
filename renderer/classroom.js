@@ -24,7 +24,17 @@ const state = {
   classFull: false,
   groupMode: 'count',
   groupValue: 4,
-  timer: { mode: 'countdown', total: 300, left: 300, elapsed: 0, running: false, tick: null, endAt: 0, startAt: 0, full: false, autoFullTimer: null }
+  timer: { mode: 'countdown', total: 300, left: 300, elapsed: 0, running: false, tick: null, endAt: 0, startAt: 0, full: false, autoFullTimer: null },
+  /* 安静度监测：只分析音量，不录音 */
+  noise: { enabled: false, threshold: 60, deviceId: '' },
+  noiseStream: null,
+  noiseCtx: null,
+  noiseAnalyser: null,
+  noiseBuf: null,
+  noiseRaf: 0,
+  noiseLevel: 0,
+  noiseDb: -60,
+  noiseLastPaint: 0
 };
 
 function esc(v) {
@@ -65,6 +75,245 @@ function speakName(name) {
   } catch (e) { /* 忽略语音失败 */ }
 }
 
+/* ---------------- 安静度监测 ---------------- */
+const NOISE_KEY = 'gk-cls-noise-v1';
+const NOISE_HINT = '只分析音量大小，不录音、不上传。';
+
+function noiseLoad() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(NOISE_KEY) || 'null');
+    if (saved && typeof saved === 'object') {
+      state.noise.enabled = !!saved.enabled;
+      state.noise.threshold = Math.min(90, Math.max(30, Number(saved.threshold) || 60));
+      state.noise.deviceId = String(saved.deviceId || '');
+    }
+  } catch (e) { /* 忽略损坏的本地配置 */ }
+}
+function noiseSave() {
+  try { localStorage.setItem(NOISE_KEY, JSON.stringify(state.noise)); } catch (e) { /* 忽略 */ }
+}
+function noiseBuildBars() {
+  const fill = (box, n) => {
+    if (!box) return;
+    box.innerHTML = '';
+    for (let i = 0; i < n; i++) box.appendChild(document.createElement('i'));
+  };
+  fill($('noisePillBars'), 5);
+  fill($('noiseMeter'), 16);
+  fill($('noiseFullBars'), 20);
+}
+function noisePaint(box, maxHeight) {
+  if (!box) return;
+  const n = box.children.length;
+  if (!n) return;
+  for (let i = 0; i < n; i++) {
+    const el = box.children[i];
+    const step = ((i + 1) / n) * 100;
+    const on = state.noise.enabled && state.noiseLevel >= step - 0.5;
+    el.style.height = Math.round(4 + ((maxHeight - 4) * (i + 1)) / n) + 'px';
+    el.classList.toggle('is-on', on);
+    el.classList.toggle('is-hot', on && state.noiseLevel >= state.noise.threshold);
+  }
+}
+function noiseLabel() {
+  if (!state.noise.enabled) return '未开启';
+  if (state.noiseLevel >= state.noise.threshold) return '偏吵';
+  if (state.noiseLevel >= state.noise.threshold - 18) return '正常';
+  return '安静';
+}
+function noiseRender() {
+  const on = !!state.noise.enabled;
+  const label = noiseLabel();
+  const dbText = on ? Math.round(state.noiseDb) + ' dB' : '--';
+  document.body.classList.toggle('noise-on', on);
+  document.body.classList.toggle('noise-loud', on && state.noiseLevel >= state.noise.threshold);
+  const pill = $('btnNoise');
+  if (pill) {
+    pill.classList.toggle('on', on);
+    pill.setAttribute('aria-pressed', String(on));
+  }
+  const pillLabel = $('noisePillLabel');
+  if (pillLabel) pillLabel.textContent = on ? label : '安静度';
+  noisePaint($('noisePillBars'), 17);
+  noisePaint($('noiseMeter'), 46);
+  noisePaint($('noiseFullBars'), 36);
+  const st = $('noiseState');
+  if (st) st.textContent = label;
+  const db = $('noiseDb');
+  if (db) db.textContent = dbText;
+  const fst = $('noiseFullState');
+  if (fst) fst.textContent = label;
+  const fdb = $('noiseFullDb');
+  if (fdb) fdb.textContent = dbText;
+  const full = $('noiseFull');
+  if (full) full.hidden = !on;
+  const btn = $('btnNoiseToggle');
+  if (btn) btn.textContent = on ? '关闭监测' : '开启监测';
+  const hint = $('noiseHint');
+  if (hint) hint.textContent = NOISE_HINT;
+  const th = $('noiseThreshold');
+  if (th && Number(th.value) !== state.noise.threshold) th.value = String(state.noise.threshold);
+  const thv = $('noiseThresholdVal');
+  if (thv) thv.textContent = String(state.noise.threshold);
+}
+function noiseLoop(ts) {
+  if (!state.noise.enabled || !state.noiseAnalyser) return;
+  state.noiseRaf = requestAnimationFrame(noiseLoop);
+  if (ts - state.noiseLastPaint < 80) return;
+  state.noiseLastPaint = ts;
+  try {
+    state.noiseAnalyser.getFloatTimeDomainData(state.noiseBuf);
+    let sum = 0;
+    for (let i = 0; i < state.noiseBuf.length; i++) sum += state.noiseBuf[i] * state.noiseBuf[i];
+    const rms = Math.sqrt(sum / state.noiseBuf.length);
+    const db = 20 * Math.log10(rms + 1e-8);
+    const target = Math.max(0, Math.min(100, ((db + 60) / 50) * 100));
+    state.noiseDb = db;
+    state.noiseLevel = state.noiseLevel * 0.72 + target * 0.28;
+  } catch (e) {
+    state.noiseDb = -60;
+    state.noiseLevel = 0;
+  }
+  noiseRender();
+}
+function noiseStop() {
+  if (state.noiseRaf) {
+    cancelAnimationFrame(state.noiseRaf);
+    state.noiseRaf = 0;
+  }
+  if (state.noiseStream) {
+    try { state.noiseStream.getTracks().forEach((t) => t.stop()); } catch (e) { /* 忽略 */ }
+    state.noiseStream = null;
+  }
+  if (state.noiseCtx) {
+    try { state.noiseCtx.close(); } catch (e) { /* 忽略 */ }
+    state.noiseCtx = null;
+  }
+  state.noiseAnalyser = null;
+  state.noiseBuf = null;
+  state.noiseLevel = 0;
+  state.noiseDb = -60;
+}
+async function noiseFillDevices() {
+  const sel = $('noiseDevice');
+  if (!sel || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  try {
+    const list = await navigator.mediaDevices.enumerateDevices();
+    const inputs = list.filter((d) => d.kind === 'audioinput');
+    sel.innerHTML = '<option value="">系统默认</option>';
+    inputs.forEach((d, i) => {
+      const opt = document.createElement('option');
+      opt.value = d.deviceId;
+      opt.textContent = d.label || '麦克风 ' + (i + 1);
+      sel.appendChild(opt);
+    });
+    sel.value = inputs.some((d) => d.deviceId === state.noise.deviceId) ? state.noise.deviceId : '';
+  } catch (e) { /* 忽略枚举失败 */ }
+}
+async function noiseStart() {
+  noiseStop();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    noiseFail('当前环境不支持麦克风');
+    return false;
+  }
+  try {
+    const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    if (state.noise.deviceId) audio.deviceId = { exact: state.noise.deviceId };
+    const stream = await navigator.mediaDevices.getUserMedia({ audio });
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) throw new Error('no-audio-context');
+    const ctx = new AC();
+    if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) { /* 忽略 */ } }
+    const src = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.4;
+    src.connect(analyser);
+    state.noiseStream = stream;
+    state.noiseCtx = ctx;
+    state.noiseAnalyser = analyser;
+    state.noiseBuf = new Float32Array(analyser.fftSize);
+    state.noise.enabled = true;
+    noiseSave();
+    state.noiseRaf = requestAnimationFrame(noiseLoop);
+    await noiseFillDevices();
+    noiseRender();
+    return true;
+  } catch (e) {
+    const name = e && e.name;
+    noiseFail(name === 'NotAllowedError' ? '麦克风权限被拒绝' : name === 'NotFoundError' ? '未检测到麦克风' : '麦克风打开失败');
+    return false;
+  }
+}
+function noiseFail(msg) {
+  state.noise.enabled = false;
+  noiseSave();
+  noiseStop();
+  noiseRender();
+  const hint = $('noiseHint');
+  if (hint) hint.textContent = msg + '。' + NOISE_HINT;
+  toast(msg);
+}
+async function noiseSetEnabled(on) {
+  if (on) return noiseStart();
+  state.noise.enabled = false;
+  noiseSave();
+  noiseStop();
+  noiseRender();
+  return true;
+}
+function bindNoise() {
+  noiseLoad();
+  noiseBuildBars();
+  if (state.noise.enabled) {
+    const th = $('noiseThreshold');
+    if (th) th.value = String(state.noise.threshold);
+    const thv = $('noiseThresholdVal');
+    if (thv) thv.textContent = String(state.noise.threshold);
+  }
+  noiseRender();
+  $('btnNoise').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const panel = $('noisePanel');
+    const open = panel.hidden;
+    panel.hidden = !open;
+    if (open) $('timerBgPanel').hidden = true;
+  });
+  $('btnNoiseClose').addEventListener('click', () => { $('noisePanel').hidden = true; });
+  $('btnNoiseToggle').addEventListener('click', async () => {
+    if (state.noise.enabled) {
+      await noiseSetEnabled(false);
+      toast('已关闭安静度监测');
+    } else {
+      const ok = await noiseStart();
+      if (ok) toast('已开启安静度监测');
+    }
+  });
+  $('noiseThreshold').addEventListener('input', (e) => {
+    state.noise.threshold = Math.min(90, Math.max(30, parseInt(e.target.value, 10) || 60));
+    noiseSave();
+    noiseRender();
+  });
+  $('noiseDevice').addEventListener('change', async (e) => {
+    state.noise.deviceId = e.target.value || '';
+    noiseSave();
+    if (state.noise.enabled) {
+      const ok = await noiseStart();
+      if (ok) toast('已切换麦克风');
+    }
+  });
+  document.addEventListener('click', (e) => {
+    const panel = $('noisePanel');
+    if (!panel || panel.hidden) return;
+    if (e.target && e.target.closest && e.target.closest('#noisePanel')) return;
+    panel.hidden = true;
+  });
+  if (state.noise.enabled) {
+    setTimeout(() => { noiseStart(); }, 500);
+  }
+  window.addEventListener('beforeunload', noiseStop);
+}
+
 /* ---------------- 启动 ---------------- */
 async function boot() {
   const params = new URLSearchParams(location.search);
@@ -77,6 +326,7 @@ async function boot() {
     state.noRepeat = localStorage.getItem('cls-no-repeat') === '1';
   } catch (e) { state.noRepeat = false; }
   bindStaticEvents();
+  bindNoise();
   await reload();
   if (params.get('admin') === '1') {
     setTimeout(() => openAdmin(), 320);
@@ -1044,11 +1294,13 @@ async function setClassFullscreen(on) {
   if (state.classFull === next) return;
   state.classFull = next;
   document.body.classList.toggle('cls-fullscreen', next);
-  const exit = $('btnExitFull');
-  if (exit) exit.hidden = !next;
+  ['btnExitFull', 'btnExitFullBottom'].forEach((id) => {
+    const el = $(id);
+    if (el) el.hidden = !next;
+  });
   if (next) {
     $('timerBgPanel').hidden = true;
-    toast('全屏模式 · 点击右上角「退出全屏」或按 Esc 退出');
+    toast('全屏模式 · 点击右上角或右下角「退出全屏」，或按 Esc 退出');
   }
   try {
     if (bridge.setClassFullscreen) await bridge.setClassFullscreen(next);
@@ -1469,6 +1721,8 @@ function bindAppearance() {
   });
   $('timerBgImg').addEventListener('error', handleTimerBgError);
   $('timerBgVideo').addEventListener('error', handleTimerBgError);
+  const clsVideo = $('clsBgVideo');
+  if (clsVideo) clsVideo.addEventListener('error', handleTimerBgError);
   applyTimerBackground();
   document.addEventListener('click', (e) => {
     const panel = $('timerBgPanel');
@@ -1597,6 +1851,8 @@ function renderBuiltinBgs() {
   const mode = readTimerBgMode();
   const current = readTimerBg();
   box.innerHTML = '';
+  /* 缩略图逐个抽帧，避免一次开三个视频解码把背景视频顶黑 */
+  let thumbChain = Promise.resolve();
   BUILTIN_BGS.forEach((item) => {
     const url = builtinBgUrl(item.file);
     const chip = document.createElement('button');
@@ -1606,7 +1862,10 @@ function renderBuiltinBgs() {
     const thumb = document.createElement('img');
     thumb.className = 'timer-bg-chip__thumb';
     thumb.alt = '';
-    videoThumb(url).then((pic) => { if (pic && thumb.isConnected) thumb.src = pic; });
+    thumbChain = thumbChain
+      .then(() => videoThumb(url))
+      .then((pic) => { if (pic && thumb.isConnected) thumb.src = pic; })
+      .catch(() => { /* 单张缩略图失败不影响其他 */ });
     const label = document.createElement('span');
     label.className = 'bg-builtin-chip__name';
     label.textContent = item.name;
@@ -1643,12 +1902,33 @@ function selectTimerBg(cfg) {
   applyTimerBackground();
 }
 
-function handleTimerBgError() {
+let bgErrAt = 0;
+let bgErrUrl = '';
+let bgErrCount = 0;
+
+/* 背景加载失败：先重试一次，连续失败才切回主题；不删除已导入的背景 */
+function handleTimerBgError(e) {
+  const el = e && e.currentTarget;
+  const onTimerPage = !$('pageTimer').hidden;
+  if (el && el.id === 'timerBgVideo' && !onTimerPage) return;
+  if (el && el.id === 'clsBgVideo' && onTimerPage) return;
   const current = readTimerBg();
-  if (current && current.url) {
-    saveTimerBgList(readTimerBgList().filter((x) => x.url !== current.url));
+  const url = current && current.url ? current.url : '';
+  if (!url) return;
+  if (bridge.log) bridge.log('TIMER_BG_ERROR', { id: el && el.id, count: bgErrCount + 1, url: url.slice(-80) });
+  const now = Date.now();
+  if (url === bgErrUrl && now - bgErrAt < 8000) bgErrCount += 1;
+  else { bgErrUrl = url; bgErrCount = 1; }
+  bgErrAt = now;
+  if (bgErrCount <= 1) {
+    setTimeout(() => {
+      const cur = readTimerBg();
+      if (cur && cur.url === url) applyTimerBackground();
+    }, 400);
+    return;
   }
-  setTimerBackground(null);
+  setTimerBgMode('theme');
+  toast('背景视频加载失败，已切回主题背景；可在「外观与背景」里重新选择');
 }
 
 function readTimerBgMode() {
@@ -1691,8 +1971,13 @@ function applyClassroomBackground(mode, media) {
       video.src = media.url;
       video.muted = true;
       video.loop = true;
-      const p = video.play();
-      if (p && p.catch) p.catch(() => { /* 等用户交互 */ });
+      if ($('pageTimer').hidden) {
+        const p = video.play();
+        if (p && p.catch) p.catch(() => { /* 等用户交互 */ });
+      } else {
+        /* 计时页已有自己的整窗背景，别让两个视频同时解码 */
+        video.pause();
+      }
     } else {
       video.pause();
       video.hidden = true;
@@ -1904,6 +2189,16 @@ function activateTab(name) {
       bgVideo.pause();
     }
   }
+  /* 计时页用 timerBgVideo 铺满，点名 / 分组页才播整窗的 clsBgVideo，避免重复解码 */
+  const clsVideo = $('clsBgVideo');
+  if (clsVideo && !clsVideo.hidden) {
+    if (name === 'timer') {
+      clsVideo.pause();
+    } else {
+      const p = clsVideo.play();
+      if (p && p.catch) p.catch(() => { /* 忽略 */ });
+    }
+  }
   if (name === 'timer') renderTimer();
   if (name === 'group') renderGroupPlaceholder();
 }
@@ -1985,6 +2280,7 @@ function bindStaticEvents() {
   // 全屏 / 分组 / 计时
   $('btnFull').addEventListener('click', () => setClassFullscreen(true));
   $('btnExitFull').addEventListener('click', () => setClassFullscreen(false));
+  $('btnExitFullBottom').addEventListener('click', () => setClassFullscreen(false));
   $('btnGroupGenerate').addEventListener('click', generateGroups);
   $('btnGroupMinus').addEventListener('click', () => changeGroupValue(-1));
   $('btnGroupPlus').addEventListener('click', () => changeGroupValue(1));

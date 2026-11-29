@@ -1839,14 +1839,6 @@ body[data-skin="bamboo"] .input{color-scheme:light;background:rgba(255,255,255,.
 .freq-opt.on{border-color:var(--gold);color:var(--gold);background:var(--gold-soft)}
 /* 界面字号：整块主界面按档位缩放，字号与间距一起放大 */
 body[data-mode="panel"] .app{zoom:var(--ui-scale,1)}
-.font-preview{
-  margin-top:8px;padding:10px 12px;border-radius:10px;
-  border:1px dashed var(--line-strong);
-  background:rgba(255,255,255,.03);
-  display:flex;flex-direction:column;gap:3px;
-}
-.font-preview b{font-size:14px;font-weight:500;color:var(--text);letter-spacing:.04em}
-.font-preview span{font-size:11.5px;line-height:1.6;color:var(--dim);letter-spacing:.02em}
 .skin-opt{
   display:flex;align-items:center;gap:9px;
   padding:9px 10px;border-radius:9px;

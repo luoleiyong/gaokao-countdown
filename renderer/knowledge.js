@@ -1,5 +1,5 @@
 'use strict';
-/* 学科知识签 · 独立窗口逻辑
+/* 知识百宝箱 · 独立窗口逻辑（知识签 + 知识判断）
    十门学科（语数英日理化生政史地，按设置选科过滤）/ 不重复抽取 / 十连抽 / 抽屉 / 公式 · 易错点 · 技巧 */
 
 const $ = (id) => document.getElementById(id);
@@ -27,6 +27,26 @@ Object.keys(EXTRA).forEach((key) => {
 
 const ALL = [];
 
+/* 知识判断题库：{ subject: [{ q, a, why, f }] } */
+const JUDGE = window.KNOWLEDGE_JUDGE || {};
+const JUDGE_ALL = [];
+Object.keys(JUDGE).forEach((key) => {
+  const meta = SUBJECT_META.find((s) => s.id === key);
+  if (!meta) return;
+  (JUDGE[key] || []).forEach((item, i) => {
+    JUDGE_ALL.push({
+      subject: key,
+      subjectName: meta.name,
+      color: meta.color,
+      index: i + 1,
+      q: item.q || '',
+      a: !!item.a,
+      why: item.why || '',
+      f: item.f || ''
+    });
+  });
+});
+
 const bridge = window.gaokao || {
   closeKnowledge: () => { try { window.close(); } catch (e) { /* ignore */ } },
   onSkinChanged: () => {},
@@ -38,12 +58,27 @@ const bridge = window.gaokao || {
 };
 
 const STORE_KEY = 'gk-know-drawn-v1';
+const JUDGE_KEY = 'gk-judge-drawn-v1';
 const drawn = {};
+const judgeDrawn = {};
+const judgeStats = {};
 const state = {
+  page: 'sign',
   subject: 'all',
   drawing: false,
   openDrawer: null,
   history: [],
+  /* 知识判断 */
+  judge: {
+    current: null,
+    answered: false,
+    history: [],
+    dragging: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    dx: 0
+  },
   /* AI 知识助手 */
   aiEnabled: false,
   aiMode: 'knowledge',
@@ -91,6 +126,53 @@ function isDrawn(it) {
 }
 function totalDrawn() {
   return SUBJECTS.reduce((sum, s) => sum + drawn[s.id].length, 0);
+}
+
+/* ---------------- 知识判断：本地记录（已答题目 + 正确 / 错误） ---------------- */
+function loadJudge() {
+  let raw = {};
+  try { raw = JSON.parse(localStorage.getItem(JUDGE_KEY) || '{}') || {}; } catch (e) { raw = {}; }
+  SUBJECT_META.forEach((s) => {
+    const list = raw[s.id] && Array.isArray(raw[s.id].done) ? raw[s.id].done : [];
+    judgeDrawn[s.id] = Array.from(new Set(list.filter((n) => Number.isInteger(n) && n > 0)));
+    judgeStats[s.id] = {
+      right: Math.max(0, Number(raw[s.id] && raw[s.id].right) || 0),
+      wrong: Math.max(0, Number(raw[s.id] && raw[s.id].wrong) || 0)
+    };
+  });
+}
+function saveJudge() {
+  const out = {};
+  SUBJECT_META.forEach((s) => {
+    out[s.id] = {
+      done: judgeDrawn[s.id] || [],
+      right: (judgeStats[s.id] && judgeStats[s.id].right) || 0,
+      wrong: (judgeStats[s.id] && judgeStats[s.id].wrong) || 0
+    };
+  });
+  try { localStorage.setItem(JUDGE_KEY, JSON.stringify(out)); } catch (e) { /* ignore */ }
+}
+function judgeSubjects() {
+  return state.subject === 'all' ? SUBJECTS.map((s) => s.id) : [state.subject];
+}
+function judgeTotal() {
+  return judgeSubjects().reduce((sum, id) => sum + JUDGE_ALL.filter((x) => x.subject === id).length, 0);
+}
+function judgeAnswered() {
+  return judgeSubjects().reduce((sum, id) => sum + (judgeDrawn[id] || []).length, 0);
+}
+function judgeScore() {
+  let right = 0;
+  let wrong = 0;
+  judgeSubjects().forEach((id) => {
+    right += (judgeStats[id] && judgeStats[id].right) || 0;
+    wrong += (judgeStats[id] && judgeStats[id].wrong) || 0;
+  });
+  return { right, wrong };
+}
+function judgePool() {
+  const ids = new Set(judgeSubjects());
+  return JUDGE_ALL.filter((x) => ids.has(x.subject) && !(judgeDrawn[x.subject] || []).includes(x.index));
 }
 
 /* ---------------- 题库组装 ---------------- */
@@ -150,12 +232,17 @@ async function init() {
   } catch (e) { /* 读取失败则展示全部十科 */ }
 
   loadDrawn();
+  loadJudge();
   state.aiHistory = loadAiHistory();
   buildAll();
   $('kTotal').textContent = ALL.length;
   renderSubjects();
   updateStat();
   renderHistory();
+  renderJudgeHistory();
+  updateJudgeStat();
+  bindJudge();
+  updateSideFoot();
 
   $('kDraw').addEventListener('click', () => beginDraw(false));
   $('kDraw10').addEventListener('click', () => beginDraw(true));
@@ -174,6 +261,20 @@ async function init() {
         return;
       }
       bridge.closeKnowledge();
+    } else if (state.page === 'judge' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const modal = $('aiModal');
+      if (modal && !modal.hidden) return;
+      if (e.target && /input|textarea|select/.test(e.target.tagName.toLowerCase())) return;
+      e.preventDefault();
+      if (state.judge.answered) return;
+      if (!state.judge.current) { drawJudge(); return; }
+      answerJudge(e.key === 'ArrowLeft');
+    } else if (state.page === 'judge' && (e.key === ' ' || e.key === 'Enter')) {
+      if (e.target && /button|input|textarea|select/.test(e.target.tagName.toLowerCase())) return;
+      if (state.judge.answered) {
+        e.preventDefault();
+        drawJudge();
+      }
     } else if (e.key === ' ' || e.key === 'Enter') {
       const modal = $('aiModal');
       if (modal && !modal.hidden) return;
@@ -188,24 +289,30 @@ async function init() {
 function renderSubjects() {
   const box = $('kSubjects');
   box.innerHTML = '';
+  const judge = state.page === 'judge';
+  const countOf = (id) => (judge
+    ? JUDGE_ALL.filter((x) => x.subject === id).length
+    : ALL.filter((x) => x.subject === id).length);
+  const totalOf = judge ? judgeTotal() : ALL.length;
 
   const allBtn = document.createElement('button');
-  allBtn.className = 'k-subject on';
+  allBtn.className = 'k-subject' + (state.subject === 'all' ? ' on' : '');
   allBtn.dataset.subject = 'all';
   allBtn.style.setProperty('--c', '#d9b64a');
-  allBtn.innerHTML = `<i></i><em>全部科目</em><b>${ALL.length}</b>`;
+  allBtn.innerHTML = `<i></i><em>全部科目</em><b>${totalOf}</b>`;
   box.appendChild(allBtn);
 
   SUBJECTS.forEach((s) => {
-    const n = ALL.filter((x) => x.subject === s.id).length;
+    const n = countOf(s.id);
     if (!n) return;
     const btn = document.createElement('button');
-    btn.className = 'k-subject';
+    btn.className = 'k-subject' + (state.subject === s.id ? ' on' : '');
     btn.dataset.subject = s.id;
     btn.style.setProperty('--c', s.color);
     btn.innerHTML = `<i></i><em>${s.name}</em><b>${n}</b>`;
     box.appendChild(btn);
 
+    if (judge) return;
     const drawer = document.createElement('div');
     drawer.className = 'k-drawer';
     drawer.dataset.subject = s.id;
@@ -213,10 +320,25 @@ function renderSubjects() {
     box.appendChild(drawer);
   });
 
-  box.addEventListener('click', onSubjectAreaClick);
+  /* 一次任务只绑一次；renderSubjects 会在分页切换时重复调用 */
+  box.onclick = onSubjectAreaClick;
 }
 
 function onSubjectAreaClick(e) {
+  if (state.page === 'judge') {
+    const only = e.target.closest('.k-subject');
+    if (!only) return;
+    state.subject = only.dataset.subject;
+    syncSubjectButtons();
+    state.judge.current = null;
+    state.judge.answered = false;
+    showJudgeEmpty(true);
+    $('jJudge').hidden = true;
+    updateJudgeStat();
+    drawJudge();
+    return;
+  }
+
   const reset = e.target.closest('.k-drawer__reset');
   if (reset) {
     resetSubject(reset.closest('.k-drawer').dataset.subject);
@@ -396,6 +518,368 @@ function pushHistory(items) {
   state.history = state.history.slice(0, 18);
 }
 
+/* ================= 公式渲染：KaTeX + 原公式补全 ================= */
+/* 知识点里的公式是纯文本（v₀、½at²、√(2h/g)），这里统一补成 LaTeX 再交给 KaTeX */
+const K_SUP = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁺': '+', '⁻': '-', 'ⁿ': 'n', 'ˣ': 'x' };
+const K_SUB = { '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9', '₊': '+', '₋': '-', 'ₐ': 'a', 'ₑ': 'e', 'ₒ': 'o', 'ₓ': 'x' };
+const K_GREEK = {
+  'α': '\\alpha ', 'β': '\\beta ', 'γ': '\\gamma ', 'δ': '\\delta ', 'ε': '\\varepsilon ',
+  'ζ': '\\zeta ', 'η': '\\eta ', 'θ': '\\theta ', 'κ': '\\kappa ', 'λ': '\\lambda ',
+  'μ': '\\mu ', 'ν': '\\nu ', 'ξ': '\\xi ', 'π': '\\pi ', 'ρ': '\\rho ',
+  'σ': '\\sigma ', 'τ': '\\tau ', 'φ': '\\varphi ', 'χ': '\\chi ', 'ψ': '\\psi ',
+  'ω': '\\omega ', 'Δ': '\\Delta ', 'Ω': '\\Omega ', 'Σ': '\\Sigma ', '∑': '\\sum ',
+  '∞': '\\infty ', '△': '\\triangle '
+};
+const K_MATH_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+  + 'αβγδεζηθκλμνξπρστφχψωΔΩΣ∑∞△'
+  + '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿˣ₀₁₂₃₄₅₆₇₈₉₊₋ₐₑₒₓ'
+  + '√∞≤≥≠≈±×÷·^_{}[]()+-−=/<>|.,%°℃\'′″ ';
+const K_MATH_SET = new Set(K_MATH_CHARS.split(''));
+
+function kEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+function kHasKatex() {
+  return !!(window.katex && typeof window.katex.renderToString === 'function');
+}
+function kRender(expr, display) {
+  if (!kHasKatex() || !expr) return '';
+  try {
+    const html = window.katex.renderToString(expr, {
+      displayMode: !!display,
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+      maxSize: 26,
+      output: 'html'
+    });
+    return html.indexOf('katex-error') === -1 ? html : '';
+  } catch (e) {
+    return '';
+  }
+}
+function kUnicodeScripts(s) {
+  let out = s;
+  const supRun = new RegExp('[' + Object.keys(K_SUP).join('') + ']+', 'g');
+  const subRun = new RegExp('[' + Object.keys(K_SUB).join('') + ']+', 'g');
+  out = out.replace(supRun, (m) => '^{' + Array.from(m).map((c) => K_SUP[c] || '').join('') + '}');
+  out = out.replace(subRun, (m) => '_{' + Array.from(m).map((c) => K_SUB[c] || '').join('') + '}');
+  return out;
+}
+/* 原公式补全：Unicode 上下标、½、√、希腊字母、化学箭头条件、中文单位 */
+function kNormalize(src) {
+  let s = String(src == null ? '' : src).trim();
+  if (!s) return '';
+  s = s.replace(/−/g, '-').replace(/°/g, '^{\\circ }');
+  s = s.replace(/½/g, '\\frac{1}{2}').replace(/¼/g, '\\frac{1}{4}').replace(/¾/g, '\\frac{3}{4}');
+  s = kUnicodeScripts(s);
+  s = s.replace(/√\s*\(([^()]*)\)/g, '\\sqrt{$1}').replace(/√\s*([A-Za-z0-9.]+)/g, '\\sqrt{$1}');
+  Object.keys(K_GREEK).forEach((ch) => { s = s.split(ch).join(K_GREEK[ch]); });
+  /* 化学方程式的条件：[催化剂][高温] → 排到箭头上下 */
+  s = s.replace(/(⇌|→|←)\s*((?:\[[^\]]*\]\s*)+)/g, (m, arrow, conds) => {
+    const list = (conds.match(/\[([^\]]*)\]/g) || []).map((x) => x.slice(1, -1).trim()).filter(Boolean);
+    let out = arrow === '⇌' ? '\\rightleftharpoons ' : (arrow === '←' ? '\\leftarrow ' : '\\rightarrow ');
+    if (list[0]) out = '\\overset{' + list[0] + '}{' + out + '}';
+    if (list[1]) out = '\\underset{' + list[1] + '}{' + out + '}';
+    return out;
+  });
+  s = s.replace(/×/g, '\\times ').replace(/÷/g, '\\div ').replace(/·/g, '\\cdot ')
+    .replace(/≤/g, '\\le ').replace(/≥/g, '\\ge ').replace(/≠/g, '\\ne ')
+    .replace(/≈/g, '\\approx ').replace(/±/g, '\\pm ')
+    .replace(/⇌/g, '\\rightleftharpoons ').replace(/→/g, '\\to ').replace(/←/g, '\\leftarrow ')
+    .replace(/℃/g, '^{\\circ }\\text{C}');
+  /* 公式里夹的中文（如 F合）用 \text 包起来，避免 KaTeX 报错 */
+  s = s.replace(/[\u4e00-\u9fa5]+/g, (m) => '\\text{' + m + '}');
+  s = s.replace(/_([A-Za-z]{2,}|[0-9])/g, '_{$1}').replace(/\^([A-Za-z]{2,})/g, '^{$1}');
+  s = s.replace(/(^|[^\\])%/g, '$1\\%').replace(/(^|[^\\])&/g, '$1\\&');
+  return s.trim();
+}
+/* 没有 KaTeX 或写法超纲时：保留原文，只把上下标转成真实标签 */
+function kPlain(src) {
+  return kEsc(src)
+    .replace(/½/g, '1/2').replace(/¼/g, '1/4').replace(/¾/g, '3/4')
+    .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿˣ]+/g, (m) => '<sup>' + Array.from(m).map((c) => K_SUP[c] || '').join('') + '</sup>')
+    .replace(/[₀₁₂₃₄₅₆₇₈₉₊₋ₐₑₒₓ]+/g, (m) => '<sub>' + Array.from(m).map((c) => K_SUB[c] || '').join('') + '</sub>')
+    .replace(/\n/g, '<br />');
+}
+function kCjkCount(s) {
+  const m = String(s).match(/[\u4e00-\u9fa5]/g);
+  return m ? m.length : 0;
+}
+function kSegOk(seg) {
+  const t = seg.trim();
+  if (t.length < 3) return false;
+  if (!/[=√^_²³×÷≤≥≠πΔ∑\\]/.test(t)) return false;
+  if (/https?:|www\./.test(t)) return false;
+  if (kCjkCount(t) > 8) return false;
+  return /[A-Za-z0-9α-ωΑ-Ω]/.test(t);
+}
+function kInlineMath(seg) {
+  const expr = kNormalize(seg);
+  const html = expr ? kRender(expr, false) : '';
+  return html ? '<span class="k-math">' + html + '</span>' : kPlain(seg);
+}
+/* 段落里的公式逐段识别，中文原样保留 */
+function kRichText(text) {
+  const s = String(text == null ? '' : text);
+  if (!s) return '';
+  if (!kHasKatex()) return kPlain(s);
+  let out = '';
+  let i = 0;
+  let plainStart = 0;
+  const flushPlain = (end) => {
+    if (end > plainStart) out += kEsc(s.slice(plainStart, end));
+  };
+  while (i < s.length) {
+    if (!K_MATH_SET.has(s[i]) || s[i] === ' ') { i += 1; continue; }
+    let j = i;
+    let lastMath = i;
+    while (j < s.length && K_MATH_SET.has(s[j])) {
+      if (s[j] !== ' ') lastMath = j;
+      j += 1;
+    }
+    const seg = s.slice(i, lastMath + 1);
+    const tail = s.slice(lastMath + 1, j);
+    if (kSegOk(seg)) {
+      flushPlain(i);
+      out += kInlineMath(seg);
+      out += kEsc(tail);
+      plainStart = j;
+    }
+    i = j;
+  }
+  flushPlain(s.length);
+  return out;
+}
+/* 整行公式：先按标点拆句，再整段交给 KaTeX */
+function kFormulaBlock(text) {
+  const raw = String(text == null ? '' : text).trim();
+  if (!raw) return '';
+  if (/\$[^$]+\$/.test(raw)) return kRichText(raw);
+  if (kCjkCount(raw) > 10) return kPlain(raw);
+  const prepped = raw
+    .replace(/[，,]\s*/g, ',\\quad ')
+    .replace(/[；;]\s*/g, ';\\quad ')
+    .replace(/、/g, ',\\quad ');
+  const expr = kNormalize(prepped);
+  const html = expr ? kRender(expr, true) : '';
+  return html ? '<span class="k-math k-math--block">' + html + '</span>' : kPlain(raw);
+}
+
+/* ================= 知识判断：抽题 / 作答 / 记录 ================= */
+function showJudgeEmpty(show) {
+  $('jEmpty').hidden = !show;
+  $('jJudge').hidden = show;
+}
+function judgeResetScope() {
+  judgeSubjects().forEach((id) => { judgeDrawn[id] = []; });
+  saveJudge();
+}
+function drawJudge() {
+  if (!JUDGE_ALL.length) return;
+  if (!judgePool().length) judgeResetScope();
+  const list = judgePool();
+  if (!list.length) return;
+  const q = list[Math.floor(Math.random() * list.length)];
+  const j = state.judge;
+  j.current = q;
+  j.answered = false;
+  j.dx = 0;
+  showJudgeEmpty(false);
+  const card = $('jCard');
+  card.classList.remove('is-right', 'is-wrong', 'is-answered', 'dragging', 'snap');
+  card.style.transform = '';
+  $('jAnswer').hidden = true;
+  $('jHint').hidden = false;
+  $('jBtns').hidden = false;
+  $('jNext2').hidden = true;
+  document.body.classList.remove('judge-left', 'judge-right');
+  $('jSubject').textContent = q.subjectName;
+  $('jNo').textContent = `第 ${q.index} 题 / 共 ${(JUDGE[q.subject] || []).length} 题`;
+  $('jQuestion').innerHTML = kRichText(q.q);
+  $('jFormula').hidden = !q.f;
+  $('jFormula').innerHTML = q.f ? kFormulaBlock(q.f) : '';
+  updateJudgeStat();
+}
+function answerJudge(guess) {
+  const j = state.judge;
+  const q = j.current;
+  if (!q || j.answered) return;
+  j.answered = true;
+  const ok = !!guess === q.a;
+  if (!judgeDrawn[q.subject].includes(q.index)) judgeDrawn[q.subject].push(q.index);
+  if (!judgeStats[q.subject]) judgeStats[q.subject] = { right: 0, wrong: 0 };
+  if (ok) judgeStats[q.subject].right += 1;
+  else judgeStats[q.subject].wrong += 1;
+  saveJudge();
+
+  const card = $('jCard');
+  card.classList.remove('dragging', 'snap');
+  card.classList.add('is-answered', ok ? 'is-right' : 'is-wrong');
+  card.style.transform = '';
+  $('jVerdict').textContent = ok ? '判断正确' : '判断有误';
+  $('jRightAnswer').textContent = q.a ? '正确' : '错误';
+  $('jWhy').innerHTML = kRichText(q.why);
+  $('jAnswer').hidden = false;
+  $('jHint').hidden = true;
+  $('jBtns').hidden = true;
+  $('jNext2').hidden = false;
+  document.body.classList.remove('judge-left', 'judge-right');
+
+  j.history.unshift({ subjectName: q.subjectName, color: q.color, q: q.q, ok });
+  j.history = j.history.slice(0, 18);
+  renderJudgeHistory();
+  updateJudgeStat();
+  if (window.GkSound) {
+    try { GkSound.unlock(); GkSound.playDrawDone(); } catch (e) { /* 忽略 */ }
+  }
+}
+function updateJudgeStat() {
+  $('jPoolCount').textContent = judgePool().length;
+  $('jAnswered').textContent = judgeAnswered();
+  const sc = judgeScore();
+  const total = sc.right + sc.wrong;
+  $('jRate').textContent = total ? Math.round((sc.right * 100) / total) + '%' : '—';
+  $('kTotal').textContent = judgeTotal();
+  $('kTotalDrawn').textContent = judgeAnswered();
+}
+function renderJudgeHistory() {
+  const list = $('jHistList');
+  const items = state.judge.history;
+  $('jHistCount').textContent = items.length;
+  list.innerHTML = '';
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'k-history__empty';
+    empty.textContent = '判断过的题会记在这里';
+    list.appendChild(empty);
+    return;
+  }
+  items.forEach((it) => {
+    const chip = document.createElement('span');
+    chip.className = 'k-hist-chip k-hist-chip--judge';
+    chip.style.setProperty('--c', it.color);
+    chip.title = it.q;
+    const mark = document.createElement('i');
+    mark.textContent = it.ok ? '✓' : '✗';
+    mark.style.background = it.ok ? '#2f7d5b' : '#a83232';
+    const text = document.createElement('span');
+    text.textContent = it.subjectName + ' · ' + (it.q.length > 18 ? it.q.slice(0, 18) + '…' : it.q);
+    chip.appendChild(mark);
+    chip.appendChild(text);
+    list.appendChild(chip);
+  });
+}
+function switchPage(name) {
+  const next = name === 'judge' ? 'judge' : 'sign';
+  if (state.page === next) return;
+  state.page = next;
+  document.querySelectorAll('.k-tab').forEach((t) => {
+    const on = t.dataset.page === next;
+    t.classList.toggle('on', on);
+    t.setAttribute('aria-selected', String(on));
+  });
+  $('kPageSign').hidden = next !== 'sign';
+  $('kPageJudge').hidden = next !== 'judge';
+  state.judge.dragging = false;
+  closeDrawers();
+  renderSubjects();
+  updateSideFoot();
+  if (next === 'sign') updateStat();
+  else updateJudgeStat();
+}
+function updateSideFoot() {
+  const judge = state.page === 'judge';
+  $('kFootLabel1').textContent = '题库共';
+  $('kFootUnit1').textContent = judge ? '题' : '条';
+  $('kFootLabel2').textContent = judge ? '已答' : '已抽';
+  $('kFootUnit2').textContent = judge ? '题 · 记录保存在本机' : '次 · 不重复抽取';
+  if (judge) {
+    $('kTotal').textContent = judgeTotal();
+    $('kTotalDrawn').textContent = judgeAnswered();
+  } else {
+    $('kTotal').textContent = ALL.length;
+    $('kTotalDrawn').textContent = totalDrawn();
+  }
+}
+function bindJudge() {
+  document.querySelectorAll('.k-tab').forEach((tab) => {
+    tab.addEventListener('click', () => switchPage(tab.dataset.page));
+  });
+  $('jNext').addEventListener('click', drawJudge);
+  $('jNext2').addEventListener('click', drawJudge);
+  $('jBtnTrue').addEventListener('click', () => answerJudge(true));
+  $('jBtnFalse').addEventListener('click', () => answerJudge(false));
+  $('jReset').addEventListener('click', () => {
+    const meta = state.subject === 'all' ? null : SUBJECTS.find((s) => s.id === state.subject);
+    const label = meta ? meta.name : '全部科目';
+    if (!window.confirm(`重置${label}的判断记录？已答题目与正确率都会清零。`)) return;
+    judgeResetScope();
+    state.judge.history = [];
+    if (state.judge.current) {
+      state.judge.current = null;
+      showJudgeEmpty(true);
+      $('jJudge').hidden = true;
+    }
+    renderJudgeHistory();
+    updateJudgeStat();
+  });
+
+  const card = $('jCard');
+  card.addEventListener('pointerdown', (e) => {
+    const j = state.judge;
+    if (j.answered || !j.current) return;
+    if (e.button && e.button !== 0) return;
+    j.dragging = true;
+    j.pointerId = e.pointerId;
+    j.startX = e.clientX;
+    j.startY = e.clientY;
+    j.dx = 0;
+    card.classList.add('dragging');
+    card.classList.remove('snap');
+    card.style.transition = 'none';
+    try { card.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+  });
+  card.addEventListener('pointermove', (e) => {
+    const j = state.judge;
+    if (!j.dragging) return;
+    j.dx = e.clientX - j.startX;
+    card.style.transform = `translateX(${j.dx}px) rotate(${j.dx / 28}deg)`;
+    document.body.classList.toggle('judge-left', j.dx < -18);
+    document.body.classList.toggle('judge-right', j.dx > 18);
+  });
+  const endDrag = (e) => {
+    const j = state.judge;
+    if (!j.dragging) return;
+    j.dragging = false;
+    card.classList.remove('dragging');
+    card.classList.add('snap');
+    const dx = j.dx;
+    j.dx = 0;
+    try { card.releasePointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+    if (Math.abs(dx) >= 88) {
+      answerJudge(dx < 0);
+    } else {
+      card.style.transform = '';
+      document.body.classList.remove('judge-left', 'judge-right');
+    }
+  };
+  card.addEventListener('pointerup', endDrag);
+  card.addEventListener('pointercancel', (e) => {
+    const j = state.judge;
+    if (!j.dragging) return;
+    j.dragging = false;
+    card.classList.remove('dragging');
+    card.classList.add('snap');
+    j.dx = 0;
+    card.style.transform = '';
+    document.body.classList.remove('judge-left', 'judge-right');
+    try { card.releasePointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+  });
+}
+
 /* ---------------- 展示 ---------------- */
 function showItem(it, flash) {
   const sign = $('kSign');
@@ -406,19 +890,19 @@ function showItem(it, flash) {
   $('kSubjectBadge').textContent = it.subjectName;
   $('kNo').textContent = `第 ${it.index} 条 / 共 ${it.total} 条`;
   $('kTitle').textContent = it.t;
-  $('kDesc').textContent = it.d;
+  $('kDesc').innerHTML = kRichText(it.d);
 
   const formula = $('kFormula');
   formula.hidden = !it.f;
-  formula.textContent = it.f || '';
+  formula.innerHTML = it.f ? kFormulaBlock(it.f) : '';
 
   const error = $('kError');
   error.hidden = !it.e;
-  $('kErrorText').textContent = it.e || '';
+  $('kErrorText').innerHTML = kRichText(it.e);
 
   const tip = $('kTipRow');
   tip.hidden = !it.k;
-  $('kTip').textContent = it.k || '';
+  $('kTip').innerHTML = kRichText(it.k);
 
   if (flash) {
     sign.classList.remove('flash');

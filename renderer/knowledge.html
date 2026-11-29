@@ -3,8 +3,9 @@
 <head>
 <meta charset="UTF-8" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self';" />
-<title>学科知识签</title>
+<title>知识百宝箱</title>
 <link rel="stylesheet" href="styles.css" />
+<link rel="stylesheet" href="vendor/katex/katex.min.css" />
 <link rel="stylesheet" href="knowledge.css" />
 </head>
 <body data-skin="board">
@@ -17,14 +18,21 @@
       <i class="liquid-bg__shine"></i>
     </div>
     <header class="k-topbar">
-      <button class="k-back" id="kBack" title="返回主界面">‹ 返回</button>
-      <div class="brand">
-        <span class="brand__seal">知</span>
-        <span class="brand__text">
-          <span class="brand__name">学科知识签</span>
-          <span class="brand__sub">语 · 数 · 英 · 日 · 理 · 化 · 生 · 政 · 史 · 地 · 不限次数</span>
-        </span>
+      <div class="k-topbar__left">
+        <button class="k-back" id="kBack" title="返回主界面">‹ 返回</button>
+        <div class="brand">
+          <span class="brand__seal">知</span>
+          <span class="brand__text">
+            <span class="brand__name">知识百宝箱</span>
+            <span class="brand__sub">十科题库 · 不限次数</span>
+          </span>
+        </div>
       </div>
+      <nav class="k-tabs" role="tablist" aria-label="知识页">
+        <button class="k-tab on" type="button" data-page="sign" role="tab" aria-selected="true">知识签</button>
+        <button class="k-tab" type="button" data-page="judge" role="tab" aria-selected="false">知识判断</button>
+      </nav>
+      <div class="k-topbar__right" aria-hidden="true"></div>
     </header>
 
     <div class="k-body">
@@ -32,12 +40,13 @@
         <div class="k-side__title">科 目</div>
         <div class="k-subjects" id="kSubjects"></div>
         <div class="k-side__foot">
-          题库共 <b id="kTotal">0</b> 条<br />
-          已抽 <b id="kTotalDrawn">0</b> 次 · 不重复抽取
+          <span id="kFootLabel1">题库共</span> <b id="kTotal">0</b> <span id="kFootUnit1">条</span><br />
+          <span id="kFootLabel2">已抽</span> <b id="kTotalDrawn">0</b> <span id="kFootUnit2">次 · 不重复抽取</span>
         </div>
       </aside>
 
       <main class="k-main">
+        <section class="k-page" id="kPageSign">
         <div class="k-toolbar">
           <div class="k-stat">
             剩余 <b id="kPoolCount">0</b> 条 · 已抽 <b id="kDrawCount">0</b> 次
@@ -89,6 +98,56 @@
         <section class="k-history">
           <div class="k-history__head">本次签缘 <span id="kHistCount">0</span></div>
           <div class="k-history__list" id="kHistList"></div>
+        </section>
+        </section>
+
+        <section class="k-page" id="kPageJudge" hidden>
+          <div class="k-toolbar">
+            <div class="k-stat">
+              剩余 <b id="jPoolCount">0</b> 题 · 已答 <b id="jAnswered">0</b> 题 · 正确率 <b id="jRate">—</b>
+            </div>
+            <div class="k-actions">
+              <button class="btn-ghost" id="jReset">重置记录</button>
+              <button class="btn-primary" id="jNext">换 一 题</button>
+            </div>
+          </div>
+
+          <div class="k-judge-stage">
+            <div class="k-empty" id="jEmpty">
+              <div class="k-seal">判</div>
+              <p>向左滑判断为正确，向右滑判断为错误。</p>
+              <span>先选科目，再点「换一题」。答完会给出正确答案与解析。</span>
+            </div>
+
+            <div class="k-judge" id="jJudge" hidden>
+              <div class="k-judge-swipe k-judge-swipe--left" id="jSwipeLeft">正确</div>
+              <div class="k-judge-swipe k-judge-swipe--right" id="jSwipeRight">错误</div>
+              <div class="k-judge-card" id="jCard">
+                <div class="k-judge-card__top">
+                  <span class="k-subject-badge" id="jSubject">物理</span>
+                  <span class="k-judge-no" id="jNo">第 1 题</span>
+                </div>
+                <div class="k-judge-q" id="jQuestion">—</div>
+                <div class="k-judge-formula" id="jFormula" hidden></div>
+                <div class="k-judge-hint" id="jHint">按住卡片向左滑为正确，向右滑为错误</div>
+                <div class="k-judge-answer" id="jAnswer" hidden>
+                  <div class="k-judge-verdict" id="jVerdict">判断正确</div>
+                  <div class="k-judge-right">正确答案：<b id="jRightAnswer">正确</b></div>
+                  <div class="k-judge-why" id="jWhy">—</div>
+                </div>
+              </div>
+              <div class="k-judge-btns" id="jBtns">
+                <button class="k-judge-btn k-judge-btn--true" type="button" id="jBtnTrue"><i>←</i><span>正确</span></button>
+                <button class="k-judge-btn k-judge-btn--false" type="button" id="jBtnFalse"><i>→</i><span>错误</span></button>
+              </div>
+              <button class="btn-primary k-judge-next" type="button" id="jNext2" hidden>下 一 题</button>
+            </div>
+          </div>
+
+          <section class="k-history">
+            <div class="k-history__head">最近判断 <span id="jHistCount">0</span></div>
+            <div class="k-history__list" id="jHistList"></div>
+          </section>
         </section>
       </main>
     </div>
@@ -191,8 +250,11 @@
 <script src="knowledge-9.js"></script>
 <script src="knowledge-10.js"></script>
 <script src="knowledge-extra.js"></script>
+<script src="knowledge-judge.js"></script>
 <script src="sound.js"></script>
 <script src="ai-store.js"></script>
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/katex/mhchem.min.js"></script>
 <script src="knowledge.js"></script>
 </body>
 </html>

@@ -38,6 +38,10 @@
       <button class="cls-tab" data-tab="group">随机分组</button>
       <button class="cls-tab" data-tab="timer">课堂计时</button>
     </nav>
+    <button class="cls-noise timer-glass" id="btnNoise" title="安静度监测" aria-pressed="false">
+      <span class="noise-bars noise-bars--pill" id="noisePillBars" aria-hidden="true"></span>
+      <b id="noisePillLabel">安静度</b>
+    </button>
     <button class="cls-full timer-glass" id="btnFull" title="全屏模式（右上角「退出全屏」或 Esc 退出）">全屏</button>
     <button class="bg-picbtn cls-bgpic timer-glass" id="btnClsBg" title="更换背景" aria-label="更换背景">
       <img class="bg-picbtn__img" id="clsBgThumb" alt="" hidden />
@@ -201,6 +205,16 @@
 </div>
 
 <button class="cls-exitfull timer-glass" id="btnExitFull" hidden>退出全屏</button>
+<button class="cls-exitfull cls-exitfull--bottom timer-glass" id="btnExitFullBottom" hidden>退出全屏</button>
+
+<!-- 全屏时的大号安静度条 -->
+<div class="noise-full timer-glass" id="noiseFull" hidden>
+  <div class="noise-full__bars" id="noiseFullBars" aria-hidden="true"></div>
+  <div class="noise-full__meta">
+    <b id="noiseFullState">安静</b>
+    <span id="noiseFullDb">--</span>
+  </div>
+</div>
 
 <!-- 外观与背景：液态玻璃参数 + 背景更换合并为同一个面板（点名 / 分组 / 计时共用） -->
 <div class="timer-settings timer-glass bg-panel" id="timerBgPanel" hidden>
@@ -256,6 +270,34 @@
   <div class="timer-settings__actions">
     <button class="timer-settings__btn" id="btnLookReset">恢复默认</button>
   </div>
+</div>
+
+<!-- 安静度监测：音量条 + 阈值 + 麦克风选择 -->
+<div class="timer-settings noise-panel" id="noisePanel" hidden>
+  <div class="timer-settings__head">
+    <b>安静度监测</b>
+    <button id="btnNoiseClose" title="关闭">×</button>
+  </div>
+  <div class="noise-now">
+    <div class="noise-meter" id="noiseMeter" aria-hidden="true"></div>
+    <div class="noise-now__meta">
+      <b id="noiseState">未开启</b>
+      <span id="noiseDb">--</span>
+    </div>
+  </div>
+  <div class="timer-settings__actions">
+    <button class="timer-settings__btn" id="btnNoiseToggle">开启监测</button>
+  </div>
+  <label class="timer-settings__range">
+    <span>提醒阈值</span>
+    <input id="noiseThreshold" type="range" min="30" max="90" step="1" value="60" />
+    <em id="noiseThresholdVal">60</em>
+  </label>
+  <p class="timer-settings__label">麦克风</p>
+  <select class="noise-select" id="noiseDevice">
+    <option value="">系统默认</option>
+  </select>
+  <p class="noise-hint" id="noiseHint">只分析音量大小，不录音、不上传。</p>
 </div>
 
 <input type="file" id="fileRoster" accept=".txt,.csv,.xlsx,.xls" multiple hidden />

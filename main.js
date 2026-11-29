@@ -956,6 +956,8 @@ function loadStore() {
     });
     merged.selectedSubjects = normalizeSubjects(merged.selectedSubjects);
     merged.classroom = normalizeClassroom(data.classroom);
+    /* 快捷浮窗已移除：旧配置不再保留 */
+    delete merged.overlay;
     merged.debugMode = !!merged.debugMode;
     merged.pendingCleanup = Array.isArray(data.pendingCleanup)
       ? data.pendingCleanup.filter((p) => typeof p === 'string' && p.trim()).slice(0, 8)
@@ -1072,7 +1074,7 @@ const LOG_LABELS = {
   SETTINGS: '设置已更新',
   MODE_CHANGE: '切换显示模式',
   DEBUG_MODE: '调试模式变更',
-  KNOWLEDGE_OPEN: '打开学科知识签',
+  KNOWLEDGE_OPEN: '打开知识百宝箱',
   CLASSROOM_OPEN: '打开课堂点名',
   TIMETABLE_OPEN: '打开课程表',
   WEATHER_OK: '天气获取成功',
@@ -1942,6 +1944,17 @@ function createWindow() {
     }, 800);
   });
 
+  /* 页面重新加载后如果窗口仍是全屏，先退出全屏，避免新页面没有退出按钮 */
+  win.webContents.on('did-finish-load', () => {
+    if (!win || win.isDestroyed() || !win.isFullScreen()) return;
+    win.setFullScreen(false);
+    classFullscreen = false;
+    timerFullscreen = false;
+    classBounds = null;
+    timerBounds = null;
+    appendLog('FULLSCREEN_RESET', { view: currentView });
+  });
+
   win.on('close', (e) => {
     if (!quitting) {
       e.preventDefault();
@@ -2101,6 +2114,12 @@ function disableDwmShadow(target) {
 /* ---------------- 主窗口内页面切换（知识签 / 课堂点名） ---------------- */
 function navigateToView(view, extraQuery) {
   if (!win || win.isDestroyed()) return;
+  /* 切换页面时先退出全屏，避免新页面没有「退出全屏」按钮却仍占满屏幕 */
+  if (win.isFullScreen()) win.setFullScreen(false);
+  classFullscreen = false;
+  classBounds = null;
+  timerFullscreen = false;
+  timerBounds = null;
   if (mode === 'pet') applyPetMode(false);
   if (currentView === 'home') panelViewSnapshot = win.getBounds();
   if (currentView === 'classroom' && view !== 'classroom') classroomUnlocked = false;
@@ -2535,7 +2554,7 @@ function updateTrayMenu() {
     { label: '打开主界面', click: showPanel },
     { label: '课堂助手', click: () => openClassroomWindow() },
     { label: '课程表', click: () => openTimetableView() },
-    { label: '学科知识签', click: () => openKnowledgeWindow() },
+    { label: '知识百宝箱', click: () => openKnowledgeWindow() },
     { label: '桌面宠物模式', click: () => { showPanel(); setTimeout(() => applyPetMode(true), 200); } },
     { type: 'separator' },
     { label: '隐藏到托盘', click: () => { if (win && !win.isDestroyed()) win.hide(); } },
@@ -2544,8 +2563,6 @@ function updateTrayMenu() {
   ]);
   tray.setContextMenu(menu);
 }
-
-
 
 /* ---------------- IPC ---------------- */
 /* ---------------- AI 大模型：密钥 / 对话 / 联网热点 / 审核自查 ---------------- */
@@ -6450,6 +6467,20 @@ if (!gotLock) {
     saveStore();
     appendLog('APP_START', { firstToday: firstTodayLaunch, version: app.getVersion() });
     runAutoBackup(false);
+
+    /* 安静度监测需要麦克风：只放行本机课堂助手页面，其他来源一律拒绝 */
+    try {
+      const ses = session.defaultSession;
+      ses.setPermissionRequestHandler((wc, permission, callback) => {
+        let allowed = false;
+        try {
+          const url = decodeURIComponent((wc && wc.getURL && wc.getURL()) || '');
+          allowed = permission === 'media' && /renderer[\\/]classroom\.html/i.test(url);
+        } catch { allowed = false; }
+        callback(allowed);
+      });
+      ses.setPermissionCheckHandler((wc, permission) => permission === 'media');
+    } catch { /* 旧版本 Electron 没有该 API 时忽略 */ }
 
     // 注意：这里不能无条件调用 app.setAppUserModelId()。Windows 任务栏会拿 AUMID 去开始菜单里
     // 找同名快捷方式取图标；便携版 / win-unpacked 直接运行时没有这个快捷方式，任务栏就会退化成

@@ -1532,6 +1532,12 @@ let bankBusy = false;
 function bankMetaOf(id) {
   return SUBJECT_META.find((s) => s.id === id);
 }
+function setBankStatus(text) {
+  const el = $('bankStatus');
+  if (!el) return;
+  el.textContent = text || '';
+  el.hidden = !text;
+}
 function renderBankList() {
   const list = $('bankList');
   if (!list) return;
@@ -1542,6 +1548,7 @@ function renderBankList() {
     const online = Array.isArray(bankOnlineCache)
       ? bankOnlineCache.find((b) => b.subject === meta.id)
       : null;
+    const picked = SUBJECTS.some((s) => s.id === meta.id);
     const row = document.createElement('div');
     row.className = 'k-bank-row' + (!online ? ' is-off' : '');
     const check = document.createElement('input');
@@ -1551,17 +1558,24 @@ function renderBankList() {
     if (online) selectable += 1;
     const name = document.createElement('span');
     name.className = 'k-bank-name';
-    name.textContent = meta.name;
+    if (picked) {
+      const seal = document.createElement('span');
+      seal.className = 'k-bank-seal';
+      seal.textContent = '选';
+      seal.title = '已选科目';
+      name.appendChild(seal);
+    }
+    name.appendChild(document.createTextNode(meta.name));
     const info = document.createElement('span');
     info.className = 'k-bank-meta';
     info.textContent = local
-      ? `已下载：判断 ${local.judge} · 选择 ${local.choice} · v${local.version}`
+      ? `已有 ${local.judge + local.choice} 题`
       : '尚未下载';
     const stateText = document.createElement('span');
     stateText.className = 'k-bank-state' + (online ? '' : ' is-off');
     stateText.textContent = online
-      ? `线上：判断 ${online.judge} · 选择 ${online.choice}`
-      : '线上暂无';
+      ? `可下载 ${online.judge + online.choice} 题`
+      : '暂无题库';
     row.appendChild(check);
     row.appendChild(name);
     row.appendChild(info);
@@ -1583,7 +1597,7 @@ function renderBankList() {
 }
 async function refreshBankModal() {
   if (bankBusy) return;
-  $('bankTip').textContent = '正在检测线上题库…';
+  setBankStatus('正在检测题库…');
   try {
     const local = await bridge.bankStatus();
     if (local && local.ok) {
@@ -1596,17 +1610,14 @@ async function refreshBankModal() {
     const online = await bridge.bankCheck();
     if (online && online.ok) {
       bankOnlineCache = online.banks || [];
-      const n = bankOnlineCache.length;
-      $('bankTip').textContent = n
-        ? `检测到 ${n} 科线上题库。勾选科目后点「下载所选」，下载后会立即加入知识判断与选择题。`
-        : '线上清单里还没有题库。整理好题库后上传到 GitHub，这里就能检测到。';
+      setBankStatus('');
     } else {
       bankOnlineCache = null;
-      $('bankTip').textContent = '未检测到线上题库。可以先把整理好的题库文件放到本机题库目录，后续上传 GitHub 后再从这里下载。目录：' + (bankLocalDir || '见「打开题库目录」');
+      setBankStatus('');
     }
   } catch (e) {
     bankOnlineCache = null;
-    $('bankTip').textContent = '检测线上题库失败，请检查网络后重试。';
+    setBankStatus('题库检测失败，请检查网络后重试。');
   }
   renderBankList();
 }
@@ -1621,7 +1632,7 @@ async function downloadSelectedBanks() {
   if (bankBusy) return;
   const ids = Array.from(document.querySelectorAll('#bankList input[type="checkbox"]:checked')).map((x) => x.value);
   if (!ids.length) {
-    $('bankTip').textContent = '请先勾选要下载的科目。';
+    setBankStatus('请先勾选要下载的科目。');
     return;
   }
   bankBusy = true;
@@ -1630,7 +1641,7 @@ async function downloadSelectedBanks() {
   let okCount = 0;
   const failed = [];
   for (const subject of ids) {
-    $('bankTip').textContent = `正在下载${(bankMetaOf(subject) || {}).name || subject}题库…`;
+    setBankStatus(`正在下载${(bankMetaOf(subject) || {}).name || subject}题库…`);
     try {
       const res = await bridge.bankDownload(subject);
       if (res && res.ok) okCount += 1;
@@ -1654,9 +1665,9 @@ async function downloadSelectedBanks() {
   bankBusy = false;
   $('bankDownload').textContent = '下载所选';
   renderBankList();
-  $('bankTip').textContent = failed.length
+  setBankStatus(failed.length
     ? `已下载 ${okCount} 科；失败：${failed.join('；')}`
-    : `已下载 ${okCount} 科题库，已加入知识判断与选择题。`;
+    : `已下载 ${okCount} 科题库，已加入知识判断与选择题。`);
 }
 async function removeDownloadedBank(subject) {
   const meta = bankMetaOf(subject);
@@ -1675,9 +1686,9 @@ async function removeDownloadedBank(subject) {
       });
     }
     renderBankList();
-    $('bankTip').textContent = `已删除${label}的下载题库。`;
+    setBankStatus(`已删除${label}的下载题库。`);
   } catch (e) {
-    $('bankTip').textContent = '删除失败：' + e.message;
+    setBankStatus('删除失败：' + e.message);
   }
 }
 function bindBank() {
@@ -1689,7 +1700,7 @@ function bindBank() {
   $('bankDownload').addEventListener('click', downloadSelectedBanks);
   $('bankOpenDir').addEventListener('click', async () => {
     const res = await bridge.bankOpenDir();
-    if (res && !res.ok) $('bankTip').textContent = '打开目录失败：' + (res.error || '未知错误');
+    if (res && !res.ok) setBankStatus('打开目录失败：' + (res.error || '未知错误'));
   });
   $('bankList').addEventListener('click', (e) => {
     const del = e.target.closest('.k-bank-del');

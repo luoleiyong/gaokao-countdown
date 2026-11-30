@@ -259,16 +259,17 @@
     <header class="k-bank-head">
       <div class="k-bank-head__text">
         <h3 id="bankTitle">题库下载</h3>
-        <p>从 GitHub 获取各科题库，下载后自动加入知识判断与选择题。</p>
       </div>
       <button class="win-btn" id="bankClose" type="button" title="关闭">×</button>
     </header>
-    <div class="k-bank-tip" id="bankTip">正在检测线上题库…</div>
     <div class="k-bank-list" id="bankList"></div>
     <footer class="k-bank-foot">
-      <button class="btn-ghost" id="bankOpenDir" type="button">打开下载目录</button>
-      <button class="btn-ghost" id="bankRecheck" type="button">重新检测</button>
-      <button class="btn-primary" id="bankDownload" type="button">下载所选</button>
+      <span class="k-bank-status" id="bankStatus" hidden></span>
+      <div class="k-bank-foot__btns">
+        <button class="btn-ghost" id="bankOpenDir" type="button">打开下载目录</button>
+        <button class="btn-ghost" id="bankRecheck" type="button">重新检测</button>
+        <button class="btn-primary" id="bankDownload" type="button">下载所选</button>
+      </div>
     </footer>
   </div>
 </div>

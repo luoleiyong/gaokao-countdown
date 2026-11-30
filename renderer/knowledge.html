@@ -31,6 +31,7 @@
       <nav class="k-tabs" role="tablist" aria-label="知识页">
         <button class="k-tab on" type="button" data-page="sign" role="tab" aria-selected="true">知识签</button>
         <button class="k-tab" type="button" data-page="judge" role="tab" aria-selected="false">知识判断</button>
+        <button class="k-tab" type="button" data-page="choice" role="tab" aria-selected="false">选择题</button>
       </nav>
       <div class="k-topbar__right" aria-hidden="true"></div>
     </header>
@@ -108,8 +109,19 @@
             </div>
             <div class="k-actions">
               <button class="btn-ghost" id="jReset">重置记录</button>
+              <button class="btn-primary" id="jChallenge">挑战 10 题</button>
               <button class="btn-primary" id="jNext">换 一 题</button>
             </div>
+          </div>
+
+          <div class="k-judge-filter">
+            <div class="k-levels" id="jLevels" role="group" aria-label="难度">
+              <button class="on" type="button" data-lv="0">全部</button>
+              <button type="button" data-lv="1">基础</button>
+              <button type="button" data-lv="2">中等</button>
+              <button type="button" data-lv="3">难题</button>
+            </div>
+            <span class="k-challenge-info" id="jChallengeInfo" hidden>挑战 0 / 10</span>
           </div>
 
           <div class="k-judge-stage">
@@ -128,7 +140,17 @@
                   <span class="k-judge-no" id="jNo">第 1 题</span>
                 </div>
                 <div class="k-judge-q" id="jQuestion">—</div>
-                <div class="k-judge-formula" id="jFormula" hidden></div>
+                <div class="k-judge-hintbox" id="jHintToggle" role="button" tabindex="0" aria-expanded="false" aria-controls="jHintDrawer" title="展开知识点提示">
+                  <div class="k-judge-hintbox__bar">
+                    <span>知识点提示</span>
+                    <i id="jHintArrow">展开</i>
+                  </div>
+                </div>
+                <div class="k-judge-hintdrawer" id="jHintDrawer" hidden>
+                  <div class="k-judge-formula" id="jFormula" hidden></div>
+                  <div class="k-judge-hinttext" id="jHintText">—</div>
+                  <div class="k-judge-credit" id="jHintCredit" hidden>知识点提供：作者罗</div>
+                </div>
                 <div class="k-judge-hint" id="jHint">按住卡片向左滑为正确，向右滑为错误</div>
                 <div class="k-judge-answer" id="jAnswer" hidden>
                   <div class="k-judge-verdict" id="jVerdict">判断正确</div>
@@ -141,13 +163,79 @@
                 <button class="k-judge-btn k-judge-btn--false" type="button" id="jBtnFalse"><i>→</i><span>错误</span></button>
               </div>
               <button class="btn-primary k-judge-next" type="button" id="jNext2" hidden>下 一 题</button>
+              <div class="k-judge-result" id="jChallengeResult" hidden>
+                <div class="k-judge-result__title">挑战完成</div>
+                <div class="k-judge-result__score" id="jChallengeScore">0 / 10</div>
+                <div class="k-judge-result__rate" id="jChallengeRate">正确率 0%</div>
+                <div class="k-judge-result__btns">
+                  <button class="btn-primary" type="button" id="jChallengeAgain">再来一轮</button>
+                  <button class="btn-ghost" type="button" id="jChallengeExit">返回刷题</button>
+                </div>
+              </div>
             </div>
           </div>
 
           <section class="k-history">
-            <div class="k-history__head">最近判断 <span id="jHistCount">0</span></div>
+            <div class="k-history__head">最近判断 <span id="jHistCount">0</span><em class="k-hist-tip">点击可重答</em></div>
             <div class="k-history__list" id="jHistList"></div>
           </section>
+        </section>
+
+        <section class="k-page" id="kPageChoice" hidden>
+          <div class="k-toolbar">
+            <div class="k-stat">
+              剩余 <b id="cPoolCount">0</b> 题 · 已答 <b id="cAnswered">0</b> 题 · 正确率 <b id="cRate">—</b>
+            </div>
+            <div class="k-actions">
+              <button class="btn-ghost" id="cReset">重置记录</button>
+              <button class="btn-primary" id="cNext">换 一 题</button>
+            </div>
+          </div>
+
+          <div class="k-judge-filter">
+            <div class="k-levels" id="cLevels" role="group" aria-label="难度">
+              <button class="on" type="button" data-lv="0">全部</button>
+              <button type="button" data-lv="1">基础</button>
+              <button type="button" data-lv="2">中等</button>
+              <button type="button" data-lv="3">难题</button>
+            </div>
+          </div>
+
+          <div class="k-judge-stage">
+            <div class="k-empty" id="cEmpty">
+              <div class="k-seal">选</div>
+              <p>四个选项，选一个最合适的答案。</p>
+              <span>先选科目，再点「换一题」。答完会给出正确答案与解析。</span>
+            </div>
+
+            <div class="k-judge" id="cCardWrap" hidden>
+              <div class="k-judge-card k-choice-card" id="cCard">
+                <div class="k-judge-card__top">
+                  <span class="k-subject-badge" id="cSubject">物理</span>
+                  <span class="k-judge-no" id="cNo">第 1 题</span>
+                </div>
+                <div class="k-judge-q" id="cQuestion">—</div>
+                <div class="k-judge-hintbox" id="cHintToggle" role="button" tabindex="0" aria-expanded="false" aria-controls="cHintDrawer" title="展开知识点提示">
+                  <div class="k-judge-hintbox__bar">
+                    <span>知识点提示</span>
+                    <i id="cHintArrow">展开</i>
+                  </div>
+                </div>
+                <div class="k-judge-hintdrawer" id="cHintDrawer" hidden>
+                  <div class="k-judge-formula" id="cFormula" hidden></div>
+                  <div class="k-judge-hinttext" id="cHintText">—</div>
+                  <div class="k-judge-credit" id="cHintCredit" hidden>知识点提供：作者罗</div>
+                </div>
+                <div class="k-choice-options" id="cOptions"></div>
+                <div class="k-judge-answer" id="cAnswer" hidden>
+                  <div class="k-judge-verdict" id="cVerdict">回答正确</div>
+                  <div class="k-judge-right">正确答案：<b id="cRightAnswer">A</b></div>
+                  <div class="k-judge-why" id="cWhy">—</div>
+                </div>
+              </div>
+              <button class="btn-primary k-judge-next" type="button" id="cNext2" hidden>下 一 题</button>
+            </div>
+          </div>
         </section>
       </main>
     </div>
@@ -250,7 +338,9 @@
 <script src="knowledge-9.js"></script>
 <script src="knowledge-10.js"></script>
 <script src="knowledge-extra.js"></script>
+<script src="knowledge-extra2.js"></script>
 <script src="knowledge-judge.js"></script>
+<script src="knowledge-choice.js"></script>
 <script src="sound.js"></script>
 <script src="ai-store.js"></script>
 <script src="vendor/katex/katex.min.js"></script>

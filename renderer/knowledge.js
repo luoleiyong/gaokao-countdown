@@ -24,6 +24,10 @@ const EXTRA = window.KNOWLEDGE_EXTRA || {};
 Object.keys(EXTRA).forEach((key) => {
   DATA[key] = (Array.isArray(DATA[key]) ? DATA[key] : []).concat(Array.isArray(EXTRA[key]) ? EXTRA[key] : []);
 });
+const EXTRA2 = window.KNOWLEDGE_EXTRA2 || {};
+Object.keys(EXTRA2).forEach((key) => {
+  DATA[key] = (Array.isArray(DATA[key]) ? DATA[key] : []).concat(Array.isArray(EXTRA2[key]) ? EXTRA2[key] : []);
+});
 
 const ALL = [];
 
@@ -42,6 +46,31 @@ Object.keys(JUDGE).forEach((key) => {
       q: item.q || '',
       a: !!item.a,
       why: item.why || '',
+      h: item.h || '',
+      lv: Number(item.lv) || 2,
+      f: item.f || ''
+    });
+  });
+});
+
+/* 选择题题库：{ subject: [{ q, o:[4], a:0-3, why, h, lv, f }] } */
+const CHOICE = window.KNOWLEDGE_CHOICE || {};
+const CHOICE_ALL = [];
+Object.keys(CHOICE).forEach((key) => {
+  const meta = SUBJECT_META.find((s) => s.id === key);
+  if (!meta) return;
+  (CHOICE[key] || []).forEach((item, i) => {
+    CHOICE_ALL.push({
+      subject: key,
+      subjectName: meta.name,
+      color: meta.color,
+      index: i + 1,
+      q: item.q || '',
+      o: Array.isArray(item.o) ? item.o.slice(0, 4) : [],
+      a: Number(item.a) || 0,
+      why: item.why || '',
+      h: item.h || '',
+      lv: Number(item.lv) || 2,
       f: item.f || ''
     });
   });
@@ -59,9 +88,12 @@ const bridge = window.gaokao || {
 
 const STORE_KEY = 'gk-know-drawn-v1';
 const JUDGE_KEY = 'gk-judge-drawn-v1';
+const CHOICE_KEY = 'gk-choice-drawn-v1';
 const drawn = {};
 const judgeDrawn = {};
 const judgeStats = {};
+const choiceDrawn = {};
+const choiceStats = {};
 const state = {
   page: 'sign',
   subject: 'all',
@@ -72,12 +104,23 @@ const state = {
   judge: {
     current: null,
     answered: false,
+    review: false,
     history: [],
+    lv: 0,
+    hintOpen: false,
     dragging: false,
     pointerId: null,
     startX: 0,
     startY: 0,
-    dx: 0
+    dx: 0,
+    challenge: { active: false, total: 10, done: 0, right: 0, queue: [], finished: false }
+  },
+  /* 选择题 */
+  choice: {
+    current: null,
+    answered: false,
+    lv: 0,
+    hintOpen: false
   },
   /* AI 知识助手 */
   aiEnabled: false,
@@ -129,6 +172,20 @@ function totalDrawn() {
 }
 
 /* ---------------- 知识判断：本地记录（已答题目 + 正确 / 错误） ---------------- */
+function emptyLevelStats() {
+  return { 1: { right: 0, wrong: 0 }, 2: { right: 0, wrong: 0 }, 3: { right: 0, wrong: 0 } };
+}
+function normalizeLevelStats(raw) {
+  const out = emptyLevelStats();
+  [1, 2, 3].forEach((lv) => {
+    const item = raw && raw[lv];
+    out[lv] = {
+      right: Math.max(0, Number(item && item.right) || 0),
+      wrong: Math.max(0, Number(item && item.wrong) || 0)
+    };
+  });
+  return out;
+}
 function loadJudge() {
   let raw = {};
   try { raw = JSON.parse(localStorage.getItem(JUDGE_KEY) || '{}') || {}; } catch (e) { raw = {}; }
@@ -137,7 +194,8 @@ function loadJudge() {
     judgeDrawn[s.id] = Array.from(new Set(list.filter((n) => Number.isInteger(n) && n > 0)));
     judgeStats[s.id] = {
       right: Math.max(0, Number(raw[s.id] && raw[s.id].right) || 0),
-      wrong: Math.max(0, Number(raw[s.id] && raw[s.id].wrong) || 0)
+      wrong: Math.max(0, Number(raw[s.id] && raw[s.id].wrong) || 0),
+      lv: normalizeLevelStats(raw[s.id] && raw[s.id].lv)
     };
   });
 }
@@ -147,7 +205,8 @@ function saveJudge() {
     out[s.id] = {
       done: judgeDrawn[s.id] || [],
       right: (judgeStats[s.id] && judgeStats[s.id].right) || 0,
-      wrong: (judgeStats[s.id] && judgeStats[s.id].wrong) || 0
+      wrong: (judgeStats[s.id] && judgeStats[s.id].wrong) || 0,
+      lv: (judgeStats[s.id] && judgeStats[s.id].lv) || emptyLevelStats()
     };
   });
   try { localStorage.setItem(JUDGE_KEY, JSON.stringify(out)); } catch (e) { /* ignore */ }
@@ -158,21 +217,114 @@ function judgeSubjects() {
 function judgeTotal() {
   return judgeSubjects().reduce((sum, id) => sum + JUDGE_ALL.filter((x) => x.subject === id).length, 0);
 }
-function judgeAnswered() {
-  return judgeSubjects().reduce((sum, id) => sum + (judgeDrawn[id] || []).length, 0);
+function judgeGrandTotal() {
+  return SUBJECTS.reduce((sum, s) => sum + JUDGE_ALL.filter((x) => x.subject === s.id).length, 0);
 }
-function judgeScore() {
+function judgeAnswered(lv) {
+  const ids = new Set(judgeSubjects());
+  const target = lv == null ? state.judge.lv : lv;
+  return JUDGE_ALL.filter((x) => ids.has(x.subject)
+    && (!target || x.lv === target)
+    && (judgeDrawn[x.subject] || []).includes(x.index)).length;
+}
+function judgeScore(lv) {
+  const ids = new Set(judgeSubjects());
+  const target = lv == null ? state.judge.lv : lv;
   let right = 0;
   let wrong = 0;
-  judgeSubjects().forEach((id) => {
-    right += (judgeStats[id] && judgeStats[id].right) || 0;
-    wrong += (judgeStats[id] && judgeStats[id].wrong) || 0;
+  ids.forEach((id) => {
+    const st = judgeStats[id];
+    if (!st) return;
+    if (target) {
+      right += (st.lv && st.lv[target] && st.lv[target].right) || 0;
+      wrong += (st.lv && st.lv[target] && st.lv[target].wrong) || 0;
+    } else {
+      right += st.right || 0;
+      wrong += st.wrong || 0;
+    }
   });
   return { right, wrong };
 }
-function judgePool() {
+function judgePool(lv) {
   const ids = new Set(judgeSubjects());
-  return JUDGE_ALL.filter((x) => ids.has(x.subject) && !(judgeDrawn[x.subject] || []).includes(x.index));
+  const target = lv == null ? state.judge.lv : lv;
+  return JUDGE_ALL.filter((x) => ids.has(x.subject)
+    && (!target || x.lv === target)
+    && !(judgeDrawn[x.subject] || []).includes(x.index));
+}
+function judgeItemOf(subject, index) {
+  return JUDGE_ALL.find((x) => x.subject === subject && x.index === index) || null;
+}
+
+/* ---------------- 选择题：本地记录 ---------------- */
+function loadChoice() {
+  let raw = {};
+  try { raw = JSON.parse(localStorage.getItem(CHOICE_KEY) || '{}') || {}; } catch (e) { raw = {}; }
+  SUBJECT_META.forEach((s) => {
+    const list = raw[s.id] && Array.isArray(raw[s.id].done) ? raw[s.id].done : [];
+    choiceDrawn[s.id] = Array.from(new Set(list.filter((n) => Number.isInteger(n) && n > 0)));
+    choiceStats[s.id] = {
+      right: Math.max(0, Number(raw[s.id] && raw[s.id].right) || 0),
+      wrong: Math.max(0, Number(raw[s.id] && raw[s.id].wrong) || 0),
+      lv: normalizeLevelStats(raw[s.id] && raw[s.id].lv)
+    };
+  });
+}
+function saveChoice() {
+  const out = {};
+  SUBJECT_META.forEach((s) => {
+    out[s.id] = {
+      done: choiceDrawn[s.id] || [],
+      right: (choiceStats[s.id] && choiceStats[s.id].right) || 0,
+      wrong: (choiceStats[s.id] && choiceStats[s.id].wrong) || 0,
+      lv: (choiceStats[s.id] && choiceStats[s.id].lv) || emptyLevelStats()
+    };
+  });
+  try { localStorage.setItem(CHOICE_KEY, JSON.stringify(out)); } catch (e) { /* ignore */ }
+}
+function choiceSubjects() {
+  return state.subject === 'all' ? SUBJECTS.map((s) => s.id) : [state.subject];
+}
+function choiceTotal() {
+  return choiceSubjects().reduce((sum, id) => sum + CHOICE_ALL.filter((x) => x.subject === id).length, 0);
+}
+function choiceGrandTotal() {
+  return SUBJECTS.reduce((sum, s) => sum + CHOICE_ALL.filter((x) => x.subject === s.id).length, 0);
+}
+function choiceAnswered(lv) {
+  const ids = new Set(choiceSubjects());
+  const target = lv == null ? state.choice.lv : lv;
+  return CHOICE_ALL.filter((x) => ids.has(x.subject)
+    && (!target || x.lv === target)
+    && (choiceDrawn[x.subject] || []).includes(x.index)).length;
+}
+function choiceScore(lv) {
+  const ids = new Set(choiceSubjects());
+  const target = lv == null ? state.choice.lv : lv;
+  let right = 0;
+  let wrong = 0;
+  ids.forEach((id) => {
+    const st = choiceStats[id];
+    if (!st) return;
+    if (target) {
+      right += (st.lv && st.lv[target] && st.lv[target].right) || 0;
+      wrong += (st.lv && st.lv[target] && st.lv[target].wrong) || 0;
+    } else {
+      right += st.right || 0;
+      wrong += st.wrong || 0;
+    }
+  });
+  return { right, wrong };
+}
+function choicePool(lv) {
+  const ids = new Set(choiceSubjects());
+  const target = lv == null ? state.choice.lv : lv;
+  return CHOICE_ALL.filter((x) => ids.has(x.subject)
+    && (!target || x.lv === target)
+    && !(choiceDrawn[x.subject] || []).includes(x.index));
+}
+function choiceItemOf(subject, index) {
+  return CHOICE_ALL.find((x) => x.subject === subject && x.index === index) || null;
 }
 
 /* ---------------- 题库组装 ---------------- */
@@ -233,6 +385,7 @@ async function init() {
 
   loadDrawn();
   loadJudge();
+  loadChoice();
   state.aiHistory = loadAiHistory();
   buildAll();
   $('kTotal').textContent = ALL.length;
@@ -242,6 +395,8 @@ async function init() {
   renderJudgeHistory();
   updateJudgeStat();
   bindJudge();
+  updateChoiceStat();
+  bindChoice();
   updateSideFoot();
 
   $('kDraw').addEventListener('click', () => beginDraw(false));
@@ -261,6 +416,21 @@ async function init() {
         return;
       }
       bridge.closeKnowledge();
+    } else if (state.page === 'choice' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.target && /input|textarea|select/.test(e.target.tagName.toLowerCase())) return;
+      const key = String(e.key || '').toLowerCase();
+      if (!state.choice.answered) {
+        let idx = -1;
+        if (/^[a-d]$/.test(key)) idx = key.charCodeAt(0) - 97;
+        else if (/^[1-4]$/.test(key)) idx = Number(key) - 1;
+        if (idx >= 0) {
+          e.preventDefault();
+          answerChoice(idx);
+        }
+      } else if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        drawChoice();
+      }
     } else if (state.page === 'judge' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       const modal = $('aiModal');
       if (modal && !modal.hidden) return;
@@ -290,10 +460,10 @@ function renderSubjects() {
   const box = $('kSubjects');
   box.innerHTML = '';
   const judge = state.page === 'judge';
-  const countOf = (id) => (judge
-    ? JUDGE_ALL.filter((x) => x.subject === id).length
-    : ALL.filter((x) => x.subject === id).length);
-  const totalOf = judge ? judgeTotal() : ALL.length;
+  const choice = state.page === 'choice';
+  const source = judge ? JUDGE_ALL : (choice ? CHOICE_ALL : ALL);
+  const countOf = (id) => source.filter((x) => x.subject === id).length;
+  const totalOf = judge ? judgeGrandTotal() : (choice ? choiceGrandTotal() : ALL.length);
 
   const allBtn = document.createElement('button');
   allBtn.className = 'k-subject' + (state.subject === 'all' ? ' on' : '');
@@ -312,7 +482,6 @@ function renderSubjects() {
     btn.innerHTML = `<i></i><em>${s.name}</em><b>${n}</b>`;
     box.appendChild(btn);
 
-    if (judge) return;
     const drawer = document.createElement('div');
     drawer.className = 'k-drawer';
     drawer.dataset.subject = s.id;
@@ -325,17 +494,57 @@ function renderSubjects() {
 }
 
 function onSubjectAreaClick(e) {
-  if (state.page === 'judge') {
+  if (state.page === 'choice') {
+    const reset = e.target.closest('.k-drawer__reset');
+    if (reset) {
+      resetChoiceSubject(reset.closest('.k-drawer').dataset.subject);
+      return;
+    }
+    const row = e.target.closest('.k-drawer__item');
+    if (row) {
+      const subject = row.closest('.k-drawer').dataset.subject;
+      const idx = Number(row.dataset.index);
+      state.subject = subject;
+      syncSubjectButtons();
+      reviewChoice({ subject, index: idx });
+      return;
+    }
     const only = e.target.closest('.k-subject');
     if (!only) return;
-    state.subject = only.dataset.subject;
+    const subject = only.dataset.subject;
+    const wasOpen = state.openDrawer === subject;
+    state.subject = subject;
     syncSubjectButtons();
-    state.judge.current = null;
-    state.judge.answered = false;
-    showJudgeEmpty(true);
-    $('jJudge').hidden = true;
+    if (subject === 'all' || wasOpen) closeDrawers();
+    else openDrawer(subject);
+    updateChoiceStat();
+    return;
+  }
+
+  if (state.page === 'judge') {
+    const reset = e.target.closest('.k-drawer__reset');
+    if (reset) {
+      resetJudgeSubject(reset.closest('.k-drawer').dataset.subject);
+      return;
+    }
+    const row = e.target.closest('.k-drawer__item');
+    if (row) {
+      const subject = row.closest('.k-drawer').dataset.subject;
+      const idx = Number(row.dataset.index);
+      state.subject = subject;
+      syncSubjectButtons();
+      reviewJudge({ subject, index: idx });
+      return;
+    }
+    const only = e.target.closest('.k-subject');
+    if (!only) return;
+    const subject = only.dataset.subject;
+    const wasOpen = state.openDrawer === subject;
+    state.subject = subject;
+    syncSubjectButtons();
+    if (subject === 'all' || wasOpen) closeDrawers();
+    else openDrawer(subject);
     updateJudgeStat();
-    drawJudge();
     return;
   }
 
@@ -377,7 +586,9 @@ function openDrawer(subject) {
   document.querySelectorAll('.k-drawer').forEach((d) => {
     d.hidden = d.dataset.subject !== subject;
   });
-  renderDrawer(subject);
+  if (state.page === 'judge') renderJudgeDrawer(subject);
+  else if (state.page === 'choice') renderChoiceDrawer(subject);
+  else renderDrawer(subject);
 }
 
 function closeDrawers() {
@@ -426,6 +637,49 @@ function resetSubject(subject) {
   saveDrawn();
   renderDrawer(subject);
   updateStat();
+}
+
+function renderJudgeDrawer(subject) {
+  const drawer = document.querySelector(`.k-drawer[data-subject="${subject}"]`);
+  if (!drawer) return;
+  const list = JUDGE_ALL.filter((x) => x.subject === subject);
+  const doneSet = new Set(judgeDrawn[subject] || []);
+  drawer.innerHTML = '';
+  const stat = document.createElement('div');
+  stat.className = 'k-drawer__stat';
+  stat.innerHTML = `<span>已答 <b>${doneSet.size}</b> 题 / 共 <b>${list.length}</b> 题</span>` +
+    '<button class="k-drawer__reset">重置</button>';
+  drawer.appendChild(stat);
+  const listBox = document.createElement('div');
+  listBox.className = 'k-drawer__list';
+  list.forEach((it) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'k-drawer__item' + (doneSet.has(it.index) ? ' drawn' : '');
+    row.dataset.index = String(it.index);
+    const no = document.createElement('span');
+    no.textContent = String(it.index).padStart(2, '0');
+    const title = document.createElement('em');
+    title.textContent = `【${judgeLevelName(it.lv)}】` + (it.q.length > 20 ? it.q.slice(0, 20) + '…' : it.q);
+    const mark = document.createElement('i');
+    mark.textContent = doneSet.has(it.index) ? '✓' : '';
+    row.appendChild(no);
+    row.appendChild(title);
+    row.appendChild(mark);
+    listBox.appendChild(row);
+  });
+  drawer.appendChild(listBox);
+}
+
+function resetJudgeSubject(subject) {
+  const meta = SUBJECTS.find((s) => s.id === subject);
+  const label = meta ? meta.name : subject;
+  if (!window.confirm(`重置${label}的判断记录？已答题目与正确率都会清零。`)) return;
+  judgeDrawn[subject] = [];
+  judgeStats[subject] = { right: 0, wrong: 0, lv: emptyLevelStats() };
+  saveJudge();
+  renderJudgeDrawer(subject);
+  updateJudgeStat();
 }
 
 /* ---------------- 抽签 ---------------- */
@@ -568,10 +822,23 @@ function kUnicodeScripts(s) {
   out = out.replace(subRun, (m) => '_{' + Array.from(m).map((c) => K_SUB[c] || '').join('') + '}');
   return out;
 }
+/* 把 a/b、(a+b)/(c+d)、x²/a² 等写法补成 \frac 上下分式；单位 mol/L 也会变成分式 */
+const K_FRAC_TOKEN = '[A-Za-z0-9α-ωΑ-Ω∞.·⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿˣ₀₁₂₃₄₅₆₇₈₉₊₋ₐₑₒₓ\\u4e00-\\u9fa5]+';
+function kFractionize(src) {
+  let s = String(src == null ? '' : src);
+  const t = K_FRAC_TOKEN;
+  s = s.replace(new RegExp('\\b(sin|cos|tan|cot|ln|lg|log)\\s+(' + t + ')\\s*\\/\\s*(' + t + ')', 'g'), '\\frac{\\$1 $2}{$3}');
+  s = s.replace(/\(([^()]*)\)\s*\/\s*\(([^()]*)\)/g, '\\frac{$1}{$2}');
+  s = s.replace(new RegExp('(' + t + ')\\s*\\/\\s*\\(((?:[^()]|\\([^()]*\\))*)\\)', 'g'), '\\frac{$1}{$2}');
+  s = s.replace(new RegExp('\\(([^()]*)\\)\\s*\\/\\s*(' + t + ')', 'g'), '\\frac{$1}{$2}');
+  s = s.replace(new RegExp('(' + t + ')\\s*\\/\\s*(' + t + ')', 'g'), '\\frac{$1}{$2}');
+  return s;
+}
 /* 原公式补全：Unicode 上下标、½、√、希腊字母、化学箭头条件、中文单位 */
 function kNormalize(src) {
   let s = String(src == null ? '' : src).trim();
   if (!s) return '';
+  s = kFractionize(s);
   s = s.replace(/−/g, '-').replace(/°/g, '^{\\circ }');
   s = s.replace(/½/g, '\\frac{1}{2}').replace(/¼/g, '\\frac{1}{4}').replace(/¾/g, '\\frac{3}{4}');
   s = kUnicodeScripts(s);
@@ -611,8 +878,13 @@ function kCjkCount(s) {
 function kSegOk(seg) {
   const t = seg.trim();
   if (t.length < 3) return false;
-  if (!/[=√^_²³×÷≤≥≠πΔ∑\\]/.test(t)) return false;
+  if (!/[=√^_²³×÷≤≥≠πΔ∑\\/]/.test(t)) return false;
   if (/https?:|www\./.test(t)) return false;
+  if (/\//.test(t)) {
+    const words = t.match(/[A-Za-z]{3,}/g) || [];
+    const allow = new Set(['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'log', 'ln', 'mol', 'min', 'max', 'deg', 'rad']);
+    if (words.some((w) => !allow.has(w.toLowerCase()))) return false;
+  }
   if (kCjkCount(t) > 8) return false;
   return /[A-Za-z0-9α-ωΑ-Ω]/.test(t);
 }
@@ -673,21 +945,42 @@ function showJudgeEmpty(show) {
   $('jEmpty').hidden = !show;
   $('jJudge').hidden = show;
 }
+function setJudgeEmptyText(title, sub) {
+  const p = $('jEmpty').querySelector('p');
+  const span = $('jEmpty').querySelector('span');
+  if (p) p.textContent = title;
+  if (span) span.textContent = sub;
+}
+const JUDGE_EMPTY_TITLE = '向左滑判断为正确，向右滑判断为错误。';
+const JUDGE_EMPTY_SUB = '先选科目，再点「换一题」。答完会给出正确答案与解析。';
 function judgeResetScope() {
-  judgeSubjects().forEach((id) => { judgeDrawn[id] = []; });
+  judgeSubjects().forEach((id) => {
+    judgeDrawn[id] = [];
+    judgeStats[id] = { right: 0, wrong: 0, lv: emptyLevelStats() };
+  });
   saveJudge();
 }
-function drawJudge() {
-  if (!JUDGE_ALL.length) return;
-  if (!judgePool().length) judgeResetScope();
-  const list = judgePool();
-  if (!list.length) return;
-  const q = list[Math.floor(Math.random() * list.length)];
+function judgeLevelName(lv) {
+  return lv === 1 ? '基础' : (lv === 3 ? '难题' : '中等');
+}
+function setHintOpen(open) {
+  state.judge.hintOpen = !!open;
+  $('jHintDrawer').hidden = !open;
+  $('jHintToggle').setAttribute('aria-expanded', String(!!open));
+  $('jHintArrow').textContent = open ? '收起' : '展开';
+}
+function renderJudgeHint(q) {
+  $('jHintText').innerHTML = kRichText(q.h || q.why || '暂无知识点提示');
+  $('jHintCredit').hidden = q.subject !== 'chemistry';
+  setHintOpen(false);
+}
+function showJudgeQuestion(q) {
   const j = state.judge;
   j.current = q;
   j.answered = false;
   j.dx = 0;
   showJudgeEmpty(false);
+  setJudgeEmptyText(JUDGE_EMPTY_TITLE, JUDGE_EMPTY_SUB);
   const card = $('jCard');
   card.classList.remove('is-right', 'is-wrong', 'is-answered', 'dragging', 'snap');
   card.style.transform = '';
@@ -695,13 +988,105 @@ function drawJudge() {
   $('jHint').hidden = false;
   $('jBtns').hidden = false;
   $('jNext2').hidden = true;
+  $('jNext2').textContent = '下 一 题';
+  $('jChallengeResult').hidden = true;
   document.body.classList.remove('judge-left', 'judge-right');
   $('jSubject').textContent = q.subjectName;
-  $('jNo').textContent = `第 ${q.index} 题 / 共 ${(JUDGE[q.subject] || []).length} 题`;
+  $('jNo').textContent = `第 ${q.index} 题 · ${judgeLevelName(q.lv)} / 共 ${(JUDGE[q.subject] || []).length} 题`;
   $('jQuestion').innerHTML = kRichText(q.q);
   $('jFormula').hidden = !q.f;
   $('jFormula').innerHTML = q.f ? kFormulaBlock(q.f) : '';
+  $('jHintToggle').classList.toggle('has-formula', !!q.f);
+  renderJudgeHint(q);
   updateJudgeStat();
+}
+function pickJudge() {
+  if (!JUDGE_ALL.length) return null;
+  let list = judgePool();
+  if (!list.length && !state.judge.lv) {
+    judgeResetScope();
+    list = judgePool();
+  }
+  if (!list.length) return null;
+  return list[Math.floor(Math.random() * list.length)];
+}
+function drawJudge() {
+  const j = state.judge;
+  j.review = false;
+  const ch = j.challenge;
+  if (ch.active) {
+    if (!ch.queue.length) { finishChallenge(); return; }
+    showJudgeQuestion(ch.queue.shift());
+    return;
+  }
+  const q = pickJudge();
+  if (q) {
+    showJudgeQuestion(q);
+    return;
+  }
+  showJudgeEmpty(true);
+  $('jJudge').hidden = true;
+  if (state.judge.lv) {
+    setJudgeEmptyText('这个难度的题已经刷完了。', '换个难度，或点「重置记录」重新开始。');
+  } else {
+    setJudgeEmptyText('当前科目暂时没有题目。', '换个科目试试。');
+  }
+}
+function shuffleList(list) {
+  const arr = list.slice();
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const k = Math.floor(Math.random() * (i + 1));
+    const t = arr[i];
+    arr[i] = arr[k];
+    arr[k] = t;
+  }
+  return arr;
+}
+function updateChallengeInfo() {
+  const ch = state.judge.challenge;
+  $('jChallengeInfo').hidden = !ch.active;
+  if (ch.active) $('jChallengeInfo').textContent = `挑战 ${ch.done} / ${ch.total}`;
+}
+function cancelChallenge() {
+  const ch = state.judge.challenge;
+  ch.active = false;
+  ch.finished = false;
+  ch.queue = [];
+  ch.done = 0;
+  ch.right = 0;
+  $('jChallengeResult').hidden = true;
+  updateChallengeInfo();
+}
+function startChallenge() {
+  const j = state.judge;
+  const pool = judgePool();
+  if (!pool.length) {
+    showJudgeEmpty(true);
+    $('jJudge').hidden = true;
+    setJudgeEmptyText('这个难度没有可挑战的题了。', '换个难度，或点「重置记录」重新开始。');
+    return;
+  }
+  const total = Math.min(10, pool.length);
+  j.challenge = { active: true, total, done: 0, right: 0, queue: shuffleList(pool).slice(0, total), finished: false };
+  j.review = false;
+  $('jChallengeResult').hidden = true;
+  updateChallengeInfo();
+  showJudgeQuestion(j.challenge.queue.shift());
+}
+function finishChallenge() {
+  const ch = state.judge.challenge;
+  ch.active = false;
+  ch.finished = true;
+  ch.queue = [];
+  const total = ch.total || 0;
+  const rate = total ? Math.round((ch.right * 100) / total) : 0;
+  $('jChallengeScore').textContent = `${ch.right} / ${total}`;
+  $('jChallengeRate').textContent = total ? `正确率 ${rate}%` : '正确率 —';
+  $('jChallengeResult').hidden = false;
+  $('jNext2').hidden = true;
+  $('jBtns').hidden = true;
+  $('jHint').hidden = true;
+  updateChallengeInfo();
 }
 function answerJudge(guess) {
   const j = state.judge;
@@ -710,9 +1095,17 @@ function answerJudge(guess) {
   j.answered = true;
   const ok = !!guess === q.a;
   if (!judgeDrawn[q.subject].includes(q.index)) judgeDrawn[q.subject].push(q.index);
-  if (!judgeStats[q.subject]) judgeStats[q.subject] = { right: 0, wrong: 0 };
-  if (ok) judgeStats[q.subject].right += 1;
-  else judgeStats[q.subject].wrong += 1;
+  if (!judgeStats[q.subject]) judgeStats[q.subject] = { right: 0, wrong: 0, lv: emptyLevelStats() };
+  const st = judgeStats[q.subject];
+  if (!st.lv) st.lv = emptyLevelStats();
+  if (!st.lv[q.lv]) st.lv[q.lv] = { right: 0, wrong: 0 };
+  if (ok) {
+    st.right += 1;
+    st.lv[q.lv].right += 1;
+  } else {
+    st.wrong += 1;
+    st.lv[q.lv].wrong += 1;
+  }
   saveJudge();
 
   const card = $('jCard');
@@ -728,7 +1121,22 @@ function answerJudge(guess) {
   $('jNext2').hidden = false;
   document.body.classList.remove('judge-left', 'judge-right');
 
-  j.history.unshift({ subjectName: q.subjectName, color: q.color, q: q.q, ok });
+  const ch = j.challenge;
+  if (ch.active) {
+    ch.done += 1;
+    if (ok) ch.right += 1;
+    updateChallengeInfo();
+    if (ch.done >= ch.total) {
+      $('jNext2').hidden = true;
+      finishChallenge();
+    } else {
+      $('jNext2').textContent = `下 一 题（还剩 ${ch.total - ch.done} 题）`;
+    }
+  } else {
+    $('jNext2').textContent = '下 一 题';
+  }
+
+  j.history.unshift({ subject: q.subject, index: q.index, subjectName: q.subjectName, color: q.color, q: q.q, ok });
   j.history = j.history.slice(0, 18);
   renderJudgeHistory();
   updateJudgeStat();
@@ -743,7 +1151,15 @@ function updateJudgeStat() {
   const total = sc.right + sc.wrong;
   $('jRate').textContent = total ? Math.round((sc.right * 100) / total) + '%' : '—';
   $('kTotal').textContent = judgeTotal();
-  $('kTotalDrawn').textContent = judgeAnswered();
+  $('kTotalDrawn').textContent = judgeAnswered(0);
+}
+function reviewJudge(it) {
+  const q = judgeItemOf(it.subject, it.index);
+  if (!q) return;
+  const j = state.judge;
+  cancelChallenge();
+  j.review = true;
+  showJudgeQuestion(q);
 }
 function renderJudgeHistory() {
   const list = $('jHistList');
@@ -753,15 +1169,16 @@ function renderJudgeHistory() {
   if (!items.length) {
     const empty = document.createElement('div');
     empty.className = 'k-history__empty';
-    empty.textContent = '判断过的题会记在这里';
+    empty.textContent = '判断过的题会记在这里，点击可再答一次';
     list.appendChild(empty);
     return;
   }
   items.forEach((it) => {
-    const chip = document.createElement('span');
+    const chip = document.createElement('button');
+    chip.type = 'button';
     chip.className = 'k-hist-chip k-hist-chip--judge';
     chip.style.setProperty('--c', it.color);
-    chip.title = it.q;
+    chip.title = '点击重答：' + it.q;
     const mark = document.createElement('i');
     mark.textContent = it.ok ? '✓' : '✗';
     mark.style.background = it.ok ? '#2f7d5b' : '#a83232';
@@ -769,11 +1186,219 @@ function renderJudgeHistory() {
     text.textContent = it.subjectName + ' · ' + (it.q.length > 18 ? it.q.slice(0, 18) + '…' : it.q);
     chip.appendChild(mark);
     chip.appendChild(text);
+    chip.addEventListener('click', () => reviewJudge(it));
     list.appendChild(chip);
   });
 }
+/* ---------------- 选择题：展示与作答 ---------------- */
+function showChoiceEmpty(show) {
+  $('cEmpty').hidden = !show;
+  $('cCardWrap').hidden = show;
+}
+function setChoiceHintOpen(open) {
+  state.choice.hintOpen = !!open;
+  $('cHintDrawer').hidden = !open;
+  $('cHintToggle').setAttribute('aria-expanded', String(!!open));
+  $('cHintArrow').textContent = open ? '收起' : '展开';
+}
+function renderChoiceHint(q) {
+  $('cFormula').hidden = !q.f;
+  $('cFormula').innerHTML = q.f ? kFormulaBlock(q.f) : '';
+  $('cHintText').innerHTML = kRichText(q.h || q.why || '暂无知识点提示');
+  $('cHintCredit').hidden = q.subject !== 'chemistry';
+  setChoiceHintOpen(false);
+}
+function renderChoiceOptions(q) {
+  const box = $('cOptions');
+  box.innerHTML = '';
+  q.o.forEach((text, i) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'k-choice-option';
+    btn.dataset.idx = String(i);
+    const letter = document.createElement('i');
+    letter.textContent = String.fromCharCode(65 + i);
+    const span = document.createElement('span');
+    span.innerHTML = kRichText(text);
+    btn.appendChild(letter);
+    btn.appendChild(span);
+    box.appendChild(btn);
+  });
+}
+function showChoiceQuestion(q) {
+  const c = state.choice;
+  c.current = q;
+  c.answered = false;
+  showChoiceEmpty(false);
+  const card = $('cCard');
+  card.classList.remove('is-right', 'is-wrong', 'is-answered');
+  $('cSubject').textContent = q.subjectName;
+  $('cNo').textContent = `第 ${q.index} 题 · ${judgeLevelName(q.lv)} / 共 ${(CHOICE[q.subject] || []).length} 题`;
+  $('cQuestion').innerHTML = kRichText(q.q);
+  renderChoiceHint(q);
+  renderChoiceOptions(q);
+  $('cAnswer').hidden = true;
+  $('cNext2').hidden = true;
+  $('cCard').scrollTop = 0;
+  updateChoiceStat();
+}
+function pickChoice() {
+  if (!CHOICE_ALL.length) return null;
+  let list = choicePool();
+  if (!list.length && !state.choice.lv) {
+    choiceSubjects().forEach((id) => {
+      choiceDrawn[id] = [];
+      choiceStats[id] = { right: 0, wrong: 0, lv: emptyLevelStats() };
+    });
+    saveChoice();
+    list = choicePool();
+  }
+  if (!list.length) return null;
+  return list[Math.floor(Math.random() * list.length)];
+}
+function drawChoice() {
+  const q = pickChoice();
+  if (q) {
+    showChoiceQuestion(q);
+    return;
+  }
+  showChoiceEmpty(true);
+  const p = $('cEmpty').querySelector('p');
+  const span = $('cEmpty').querySelector('span');
+  if (p) p.textContent = state.choice.lv ? '这个难度的选择题已经刷完了。' : '当前科目暂时没有选择题。';
+  if (span) span.textContent = state.choice.lv ? '换个难度，或点「重置记录」重新开始。' : '换个科目试试。';
+}
+function answerChoice(idx) {
+  const c = state.choice;
+  const q = c.current;
+  if (!q || c.answered) return;
+  c.answered = true;
+  const ok = idx === q.a;
+  if (!choiceDrawn[q.subject].includes(q.index)) choiceDrawn[q.subject].push(q.index);
+  if (!choiceStats[q.subject]) choiceStats[q.subject] = { right: 0, wrong: 0, lv: emptyLevelStats() };
+  const st = choiceStats[q.subject];
+  if (!st.lv) st.lv = emptyLevelStats();
+  if (!st.lv[q.lv]) st.lv[q.lv] = { right: 0, wrong: 0 };
+  if (ok) {
+    st.right += 1;
+    st.lv[q.lv].right += 1;
+  } else {
+    st.wrong += 1;
+    st.lv[q.lv].wrong += 1;
+  }
+  saveChoice();
+  document.querySelectorAll('#cOptions .k-choice-option').forEach((btn) => {
+    const i = Number(btn.dataset.idx);
+    btn.disabled = true;
+    if (i === q.a) btn.classList.add('is-right');
+    if (i === idx && !ok) btn.classList.add('is-wrong');
+  });
+  const card = $('cCard');
+  card.classList.add('is-answered', ok ? 'is-right' : 'is-wrong');
+  $('cVerdict').textContent = ok ? '回答正确' : '回答错误';
+  $('cRightAnswer').textContent = String.fromCharCode(65 + q.a);
+  $('cWhy').innerHTML = kRichText(q.why);
+  $('cAnswer').hidden = false;
+  $('cNext2').hidden = false;
+  const cardBox = $('cCard');
+  cardBox.scrollTop = $('cAnswer').offsetTop - 18;
+  updateChoiceStat();
+  if (window.GkSound) {
+    try { GkSound.unlock(); GkSound.playDrawDone(); } catch (e) { /* 忽略 */ }
+  }
+}
+function updateChoiceStat() {
+  $('cPoolCount').textContent = choicePool().length;
+  $('cAnswered').textContent = choiceAnswered();
+  const sc = choiceScore();
+  const total = sc.right + sc.wrong;
+  $('cRate').textContent = total ? Math.round((sc.right * 100) / total) + '%' : '—';
+  $('kTotal').textContent = choiceTotal();
+  $('kTotalDrawn').textContent = choiceAnswered(0);
+}
+function reviewChoice(it) {
+  const q = choiceItemOf(it.subject, it.index);
+  if (q) showChoiceQuestion(q);
+}
+function renderChoiceDrawer(subject) {
+  const drawer = document.querySelector(`.k-drawer[data-subject="${subject}"]`);
+  if (!drawer) return;
+  const list = CHOICE_ALL.filter((x) => x.subject === subject);
+  const doneSet = new Set(choiceDrawn[subject] || []);
+  drawer.innerHTML = '';
+  const stat = document.createElement('div');
+  stat.className = 'k-drawer__stat';
+  stat.innerHTML = `<span>已答 <b>${doneSet.size}</b> 题 / 共 <b>${list.length}</b> 题</span>` +
+    '<button class="k-drawer__reset">重置</button>';
+  drawer.appendChild(stat);
+  const listBox = document.createElement('div');
+  listBox.className = 'k-drawer__list';
+  list.forEach((it) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'k-drawer__item' + (doneSet.has(it.index) ? ' drawn' : '');
+    row.dataset.index = String(it.index);
+    const no = document.createElement('span');
+    no.textContent = String(it.index).padStart(2, '0');
+    const title = document.createElement('em');
+    title.textContent = `【${judgeLevelName(it.lv)}】` + (it.q.length > 20 ? it.q.slice(0, 20) + '…' : it.q);
+    const mark = document.createElement('i');
+    mark.textContent = doneSet.has(it.index) ? '✓' : '';
+    row.appendChild(no);
+    row.appendChild(title);
+    row.appendChild(mark);
+    listBox.appendChild(row);
+  });
+  drawer.appendChild(listBox);
+}
+function resetChoiceSubject(subject) {
+  const meta = SUBJECTS.find((s) => s.id === subject);
+  const label = meta ? meta.name : subject;
+  if (!window.confirm(`重置${label}的选择题记录？已答题目与正确率都会清零。`)) return;
+  choiceDrawn[subject] = [];
+  choiceStats[subject] = { right: 0, wrong: 0, lv: emptyLevelStats() };
+  saveChoice();
+  renderChoiceDrawer(subject);
+  updateChoiceStat();
+}
+function bindChoice() {
+  $('cNext').addEventListener('click', drawChoice);
+  $('cNext2').addEventListener('click', drawChoice);
+  $('cOptions').addEventListener('click', (e) => {
+    const btn = e.target.closest('.k-choice-option');
+    if (!btn || btn.disabled) return;
+    answerChoice(Number(btn.dataset.idx));
+  });
+  $('cHintToggle').addEventListener('click', () => setChoiceHintOpen(!state.choice.hintOpen));
+  $('cHintToggle').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    setChoiceHintOpen(!state.choice.hintOpen);
+  });
+  $('cLevels').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-lv]');
+    if (!btn) return;
+    state.choice.lv = Number(btn.dataset.lv) || 0;
+    $('cLevels').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === btn));
+    updateChoiceStat();
+  });
+  $('cReset').addEventListener('click', () => {
+    const meta = state.subject === 'all' ? null : SUBJECTS.find((s) => s.id === state.subject);
+    const label = meta ? meta.name : '全部科目';
+    if (!window.confirm(`重置${label}的选择题记录？已答题目与正确率都会清零。`)) return;
+    choiceSubjects().forEach((id) => {
+      choiceDrawn[id] = [];
+      choiceStats[id] = { right: 0, wrong: 0, lv: emptyLevelStats() };
+    });
+    saveChoice();
+    state.choice.current = null;
+    showChoiceEmpty(true);
+    if (state.openDrawer) renderChoiceDrawer(state.openDrawer);
+    updateChoiceStat();
+  });
+}
 function switchPage(name) {
-  const next = name === 'judge' ? 'judge' : 'sign';
+  const next = name === 'choice' ? 'choice' : (name === 'judge' ? 'judge' : 'sign');
   if (state.page === next) return;
   state.page = next;
   document.querySelectorAll('.k-tab').forEach((t) => {
@@ -783,22 +1408,30 @@ function switchPage(name) {
   });
   $('kPageSign').hidden = next !== 'sign';
   $('kPageJudge').hidden = next !== 'judge';
+  $('kPageChoice').hidden = next !== 'choice';
   state.judge.dragging = false;
+  cancelChallenge();
   closeDrawers();
   renderSubjects();
   updateSideFoot();
   if (next === 'sign') updateStat();
-  else updateJudgeStat();
+  else if (next === 'judge') updateJudgeStat();
+  else updateChoiceStat();
 }
 function updateSideFoot() {
   const judge = state.page === 'judge';
+  const choice = state.page === 'choice';
+  const answerPage = judge || choice;
   $('kFootLabel1').textContent = '题库共';
-  $('kFootUnit1').textContent = judge ? '题' : '条';
-  $('kFootLabel2').textContent = judge ? '已答' : '已抽';
-  $('kFootUnit2').textContent = judge ? '题 · 记录保存在本机' : '次 · 不重复抽取';
+  $('kFootUnit1').textContent = answerPage ? '题' : '条';
+  $('kFootLabel2').textContent = answerPage ? '已答' : '已抽';
+  $('kFootUnit2').textContent = answerPage ? '题 · 记录保存在本机' : '次 · 不重复抽取';
   if (judge) {
     $('kTotal').textContent = judgeTotal();
-    $('kTotalDrawn').textContent = judgeAnswered();
+    $('kTotalDrawn').textContent = judgeAnswered(0);
+  } else if (choice) {
+    $('kTotal').textContent = choiceTotal();
+    $('kTotalDrawn').textContent = choiceAnswered(0);
   } else {
     $('kTotal').textContent = ALL.length;
     $('kTotalDrawn').textContent = totalDrawn();
@@ -812,10 +1445,31 @@ function bindJudge() {
   $('jNext2').addEventListener('click', drawJudge);
   $('jBtnTrue').addEventListener('click', () => answerJudge(true));
   $('jBtnFalse').addEventListener('click', () => answerJudge(false));
+  $('jHintToggle').addEventListener('click', () => setHintOpen(!state.judge.hintOpen));
+  $('jHintToggle').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    setHintOpen(!state.judge.hintOpen);
+  });
+  $('jLevels').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-lv]');
+    if (!btn) return;
+    state.judge.lv = Number(btn.dataset.lv) || 0;
+    $('jLevels').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === btn));
+    cancelChallenge();
+    updateJudgeStat();
+  });
+  $('jChallenge').addEventListener('click', startChallenge);
+  $('jChallengeAgain').addEventListener('click', startChallenge);
+  $('jChallengeExit').addEventListener('click', () => {
+    cancelChallenge();
+    drawJudge();
+  });
   $('jReset').addEventListener('click', () => {
     const meta = state.subject === 'all' ? null : SUBJECTS.find((s) => s.id === state.subject);
     const label = meta ? meta.name : '全部科目';
     if (!window.confirm(`重置${label}的判断记录？已答题目与正确率都会清零。`)) return;
+    cancelChallenge();
     judgeResetScope();
     state.judge.history = [];
     if (state.judge.current) {
@@ -824,6 +1478,7 @@ function bindJudge() {
       $('jJudge').hidden = true;
     }
     renderJudgeHistory();
+    if (state.openDrawer) renderJudgeDrawer(state.openDrawer);
     updateJudgeStat();
   });
 
@@ -831,6 +1486,7 @@ function bindJudge() {
   card.addEventListener('pointerdown', (e) => {
     const j = state.judge;
     if (j.answered || !j.current) return;
+    if (e.target.closest('#jHintToggle')) return;
     if (e.button && e.button !== 0) return;
     j.dragging = true;
     j.pointerId = e.pointerId;

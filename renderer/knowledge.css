@@ -1160,3 +1160,146 @@ body.judge-right .k-judge-swipe--right{opacity:1}
 .k-math--block .katex-display{margin:4px 0}
 .k-math--block .katex-display>.katex{max-width:100%;overflow-x:auto;overflow-y:hidden}
 .k-judge-q .k-math,.k-judge-why .k-math{font-size:1.04em}
+
+/* 难度筛选 / 挑战进度 */
+.k-judge-filter{
+  flex:none;display:flex;align-items:center;justify-content:space-between;
+  gap:12px;padding:10px 0 2px;
+}
+.k-levels{
+  display:flex;gap:4px;padding:3px;border-radius:999px;
+  border:1px solid var(--line);
+  background:color-mix(in srgb,var(--text) 4%,transparent);
+}
+.k-levels button{
+  padding:5px 14px;border-radius:999px;
+  font-size:11.5px;letter-spacing:.08em;color:var(--dim);
+  transition:.18s;
+}
+.k-levels button:hover{color:var(--text)}
+.k-levels button.on{
+  color:var(--gold);background:var(--gold-soft);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gold) 40%,transparent);
+}
+.k-challenge-info{font-size:11.5px;letter-spacing:.1em;color:var(--gold)}
+
+/* 知识点提示抽屉：公式区即抽屉入口 */
+.k-judge-hintbox{
+  margin-top:12px;border-radius:8px;
+  border:1px solid rgba(58,46,30,.14);
+  background:rgba(58,46,30,.045);
+  cursor:pointer;overflow:hidden;
+  transition:.18s;
+}
+.k-judge-hintbox:hover{
+  border-color:rgba(168,50,50,.32);
+  background:rgba(58,46,30,.07);
+}
+.k-judge-hintbox:focus-visible{
+  outline:2px solid color-mix(in srgb,var(--gold) 55%,transparent);
+  outline-offset:2px;
+}
+.k-judge-hintbox__bar{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:8px 12px;
+  font-size:11px;letter-spacing:.12em;color:rgba(58,46,30,.52);
+}
+.k-judge-hintbox__bar i{
+  font-style:normal;font-size:10.5px;letter-spacing:.08em;
+  color:#a83232;
+}
+.k-judge-hintdrawer{
+  margin-top:8px;padding:10px 12px 9px;
+  border-radius:8px;border:1px dashed rgba(58,46,30,.22);
+  background:rgba(255,255,255,.34);
+  max-height:190px;overflow-y:auto;
+  animation:k-result-in .2s ease both;
+}
+.k-judge-hintdrawer .k-judge-formula{
+  margin:0 0 8px;padding:8px 10px;
+  border-radius:6px;
+  background:rgba(58,46,30,.05);
+  border:1px solid rgba(58,46,30,.1);
+}
+.k-judge-hinttext{
+  font-size:12.5px;line-height:1.85;
+  color:rgba(58,46,30,.78);
+  user-select:text;
+}
+.k-judge-credit{
+  margin-top:6px;text-align:right;
+  font-size:10.5px;letter-spacing:.08em;color:rgba(58,46,30,.45);
+}
+
+/* 挑战结果 */
+.k-judge-result{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  z-index:6;width:min(380px,92%);
+  display:flex;flex-direction:column;align-items:center;gap:5px;
+  padding:22px 26px 20px;border-radius:12px;
+  border:1px dashed rgba(58,46,30,.24);
+  background:linear-gradient(170deg,var(--paper),var(--paper-deep));
+  box-shadow:0 22px 48px rgba(0,0,0,.38), inset 0 0 0 1px rgba(0,0,0,.05);
+  animation:k-result-in .24s ease both;
+}
+@keyframes k-result-in{from{opacity:0}to{opacity:1}}
+.k-judge-result__title{
+  font-family:var(--font-title);font-size:15px;letter-spacing:.16em;
+  color:#3a2e1e;
+}
+.k-judge-result__score{
+  font-family:var(--font-title);font-size:26px;letter-spacing:.08em;
+  color:#a83232;
+}
+.k-judge-result__rate{font-size:12px;letter-spacing:.08em;color:rgba(58,46,30,.6)}
+.k-judge-result__btns{display:flex;gap:10px;margin-top:4px}
+
+/* 选择题 */
+.k-choice-card{max-height:62vh}
+.k-choice-options{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.k-choice-option{
+  display:flex;align-items:flex-start;gap:10px;width:100%;
+  padding:9px 12px;border-radius:8px;
+  border:1px solid rgba(58,46,30,.14);
+  background:rgba(255,255,255,.34);
+  color:#3a2e1e;font-size:13px;line-height:1.75;text-align:left;
+  transition:.18s;
+}
+.k-choice-option i{
+  flex:none;display:grid;place-items:center;
+  width:20px;height:20px;margin-top:1px;border-radius:50%;
+  border:1px solid rgba(58,46,30,.22);
+  font-style:normal;font-size:11px;color:rgba(58,46,30,.6);
+}
+.k-choice-option:hover:not(:disabled){
+  border-color:rgba(168,50,50,.32);
+  background:rgba(255,255,255,.5);
+}
+.k-choice-option:disabled{cursor:default}
+.k-choice-option.is-right{
+  border-color:rgba(47,125,91,.55);
+  background:rgba(47,125,91,.09);
+}
+.k-choice-option.is-right i{
+  color:#2f7d5b;border-color:rgba(47,125,91,.45);
+  background:rgba(47,125,91,.12);
+}
+.k-choice-option.is-wrong{
+  border-color:rgba(168,50,50,.55);
+  background:rgba(168,50,50,.08);
+}
+.k-choice-option.is-wrong i{
+  color:#a83232;border-color:rgba(168,50,50,.45);
+  background:rgba(168,50,50,.1);
+}
+
+/* 最近判断：可点击重答 */
+.k-hist-tip{
+  font-style:normal;font-size:10px;letter-spacing:.08em;
+  color:var(--faint);margin-left:8px;
+}
+.k-hist-chip--judge{
+  font-family:inherit;cursor:pointer;
+  background:rgba(255,255,255,.035);
+}
+.k-hist-chip--judge:active{transform:scale(.98)}

@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "updatedAt": "2026-11-30",
+  "banks": [
+    {
+      "subject": "math",
+      "version": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "judge": 25,
+      "choice": 20,
+      "sha256": "df312d662fe889a254cd112a27e6214dacbc9f5e7f5b5833d1c70a1ffea0ae30",
+      "urls": [
+        "https://cdn.jsdelivr.net/gh/luoleiyong/gaokao-countdown@master/%E9%A2%98%E5%BA%93/%E6%95%B0%E5%AD%A6/bank.json",
+        "https://raw.githubusercontent.com/luoleiyong/gaokao-countdown/master/%E9%A2%98%E5%BA%93/%E6%95%B0%E5%AD%A6/bank.json"
+      ]
+    },
+    {
+      "subject": "chemistry",
+      "version": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "judge": 57,
+      "choice": 40,
+      "sha256": "f476362a62833d5cbe04353dbe172744b501ec115d5a6a1a468bf1dcb503955c",
+      "urls": [
+        "https://cdn.jsdelivr.net/gh/luoleiyong/gaokao-countdown@master/%E9%A2%98%E5%BA%93/%E5%8C%96%E5%AD%A6/bank.json",
+        "https://raw.githubusercontent.com/luoleiyong/gaokao-countdown/master/%E9%A2%98%E5%BA%93/%E5%8C%96%E5%AD%A6/bank.json"
+      ]
+    },
+    {
+      "subject": "biology",
+      "version": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "judge": 36,
+      "choice": 31,
+      "sha256": "51064e0363e5784bec8ea70058f0021012b16d7b991013c1d00f87c04a690f4b",
+      "urls": [
+        "https://cdn.jsdelivr.net/gh/luoleiyong/gaokao-countdown@master/%E9%A2%98%E5%BA%93/%E7%94%9F%E7%89%A9/bank.json",
+        "https://raw.githubusercontent.com/luoleiyong/gaokao-countdown/master/%E9%A2%98%E5%BA%93/%E7%94%9F%E7%89%A9/bank.json"
+      ]
+    }
+  ]
+}

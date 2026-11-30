@@ -926,21 +926,31 @@ function kUnicodeScripts(s) {
 }
 /* 把 a/b、(a+b)/(c+d)、x²/a² 等写法补成 \frac 上下分式；单位 mol/L 也会变成分式 */
 const K_FRAC_TOKEN = '[A-Za-z0-9α-ωΑ-Ω∞.·⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿˣ₀₁₂₃₄₅₆₇₈₉₊₋ₐₑₒₓ\\u4e00-\\u9fa5]+';
+/* 仅当分子含真实字母/数字/中文、且不是上下标的一部分时才转分式 */
+function kFracGuard(a, b, off, whole) {
+  if (!/[A-Za-z0-9α-ωΑ-Ω\u4e00-\u9fa5]/.test(a) || /[{}^_]/.test(a)) return false;
+  if (b && /[{}^_]/.test(b)) return false;
+  const prev = off > 0 && whole ? whole.charAt(off - 1) : '';
+  return prev !== '^' && prev !== '_';
+}
 function kFractionize(src) {
   let s = String(src == null ? '' : src);
   const t = K_FRAC_TOKEN;
-  s = s.replace(new RegExp('\\b(sin|cos|tan|cot|ln|lg|log)\\s+(' + t + ')\\s*\\/\\s*(' + t + ')', 'g'), '\\frac{\\$1 $2}{$3}');
-  s = s.replace(/\(([^()]*)\)\s*\/\s*\(([^()]*)\)/g, '\\frac{$1}{$2}');
-  s = s.replace(new RegExp('(' + t + ')\\s*\\/\\s*\\(((?:[^()]|\\([^()]*\\))*)\\)', 'g'), '\\frac{$1}{$2}');
-  s = s.replace(new RegExp('\\(([^()]*)\\)\\s*\\/\\s*(' + t + ')', 'g'), '\\frac{$1}{$2}');
-  s = s.replace(new RegExp('(' + t + ')\\s*\\/\\s*(' + t + ')', 'g'), '\\frac{$1}{$2}');
+  s = s.replace(new RegExp('\\b(sin|cos|tan|cot|ln|lg|log)\\s+(' + t + ')\\s*\\/\\s*(' + t + ')', 'g'), (m, fn, a, b, off, whole) => (kFracGuard(a, b, off, whole) ? '\\frac{\\' + fn + ' ' + a + '}{' + b + '}' : m));
+  s = s.replace(/\(([^()]*)\)\s*\/\s*\(([^()]*)\)/g, (m, a, b, off, whole) => (kFracGuard(a, b, off, whole) ? '\\frac{' + a + '}{' + b + '}' : m));
+  s = s.replace(new RegExp('(' + t + ')\\s*\\/\\s*\\(((?:[^()]|\\([^()]*\\))*)\\)', 'g'), (m, a, b, off, whole) => (kFracGuard(a, b, off, whole) ? '\\frac{' + a + '}{' + b + '}' : m));
+  s = s.replace(new RegExp('\\(([^()]*)\\)\\s*\\/\\s*(' + t + ')', 'g'), (m, a, b, off, whole) => (kFracGuard(a, b, off, whole) ? '\\frac{' + a + '}{' + b + '}' : m));
+  s = s.replace(new RegExp('(' + t + ')\\s*\\/\\s*(' + t + ')', 'g'), (m, a, b, off, whole) => (kFracGuard(a, b, off, whole) ? '\\frac{' + a + '}{' + b + '}' : m));
   return s;
 }
 /* 原公式补全：Unicode 上下标、½、√、希腊字母、化学箭头条件、中文单位 */
 function kNormalize(src) {
   let s = String(src == null ? '' : src).trim();
   if (!s) return '';
-  s = kFractionize(s);
+  /* 全角标点转半角，避免 KaTeX 报错（公式区常见「：」「（）」） */
+  s = s.replace(/：/g, ':').replace(/（/g, '(').replace(/）/g, ')')
+    .replace(/，/g, ',').replace(/；/g, ';').replace(/。/g, '.')
+    .replace(/＋/g, '+').replace(/－/g, '-').replace(/＝/g, '=').replace(/％/g, '%');
   s = s.replace(/−/g, '-').replace(/°/g, '^{\\circ }');
   s = s.replace(/½/g, '\\frac{1}{2}').replace(/¼/g, '\\frac{1}{4}').replace(/¾/g, '\\frac{3}{4}');
   s = kUnicodeScripts(s);
@@ -961,7 +971,10 @@ function kNormalize(src) {
     .replace(/℃/g, '^{\\circ }\\text{C}');
   /* 公式里夹的中文（如 F合）用 \text 包起来，避免 KaTeX 报错 */
   s = s.replace(/[\u4e00-\u9fa5]+/g, (m) => '\\text{' + m + '}');
-  s = s.replace(/_([A-Za-z]{2,}|[0-9])/g, '_{$1}').replace(/\^([A-Za-z]{2,})/g, '^{$1}');
+  /* 下标 / 上标：支持多位数字与多字母（C_10^3 不再被拆成 C_{1}0） */
+  s = s.replace(/_([A-Za-z]{2,}|\d+)/g, '_{$1}').replace(/\^([A-Za-z]{2,}|\d+)/g, '^{$1}');
+  /* 分式补全放在上下标处理之后，C_4^1C_2^2/C_6^3 这类写法保持斜杠不被拆坏 */
+  s = kFractionize(s);
   s = s.replace(/(^|[^\\])%/g, '$1\\%').replace(/(^|[^\\])&/g, '$1\\&');
   return s.trim();
 }

@@ -28,6 +28,214 @@ const ADMIN_QUOTA_FILE = path.join(USER_DIR, 'admin-quota.json');
 const VIP_FILE = path.join(USER_DIR, 'vip.json');
 const LOG_NAME = '启动日志.txt';
 
+/* ---------------- 外部题库：下载目录、清单与校验 ---------------- */
+const BANK_DIR = path.join(USER_DIR, 'question-banks');
+const BANK_SUBJECTS = ['chinese', 'math', 'english', 'japanese', 'physics', 'chemistry', 'biology', 'politics', 'history', 'geography'];
+/* 题库放在仓库 题库/manifest.json；优先 jsDelivr，GitHub 直连兜底 */
+const BANK_MANIFEST_URLS = [
+  'https://cdn.jsdelivr.net/gh/luoleiyong/gaokao-countdown@master/%E9%A2%98%E5%BA%93/manifest.json',
+  'https://fastly.jsdelivr.net/gh/luoleiyong/gaokao-countdown@master/%E9%A2%98%E5%BA%93/manifest.json',
+  'https://raw.githubusercontent.com/luoleiyong/gaokao-countdown/master/%E9%A2%98%E5%BA%93/manifest.json'
+];
+/* 本地调试可指定自建清单：GK_BANK_MANIFEST=http://127.0.0.1:xxxx/manifest.json */
+if (process.env.GK_BANK_MANIFEST) BANK_MANIFEST_URLS.unshift(String(process.env.GK_BANK_MANIFEST));
+let bankManifestCache = null;
+let bankManifestAt = 0;
+
+function bankSubjectValid(subject) {
+  return BANK_SUBJECTS.includes(String(subject || ''));
+}
+function bankFilePath(subject) {
+  return path.join(BANK_DIR, subject + '.json');
+}
+function bankUrlAllowed(value) {
+  try {
+    const u = new URL(String(value || ''));
+    if (!/^https?:$/.test(u.protocol)) return false;
+    const host = u.hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1'
+      || host === 'raw.githubusercontent.com'
+      || host === 'github.com'
+      || host === 'objects.githubusercontent.com'
+      || host.endsWith('.githubusercontent.com')
+      || host === 'cdn.jsdelivr.net'
+      || host === 'fastly.jsdelivr.net'
+      || host === 'gcore.jsdelivr.net';
+  } catch {
+    return false;
+  }
+}
+function bankCleanText(value, max) {
+  return String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, max);
+}
+/* 题目配图：只接受相对路径，限定常见位图格式，防止路径穿越 */
+const BANK_IMAGE_RE = /^[A-Za-z0-9_\-]+(\/[A-Za-z0-9_\-]+)*\.(png|jpe?g|webp|gif|bmp)$/i;
+const BANK_IMAGE_MAX = 3 * 1024 * 1024;
+function bankImageRel(value) {
+  const rel = String(value == null ? '' : value).replace(/\\/g, '/').replace(/^\.\//, '').trim();
+  if (!rel || rel.length > 200) return '';
+  if (rel.split('/').some((seg) => !seg || seg === '.' || seg === '..')) return '';
+  return BANK_IMAGE_RE.test(rel) ? rel : '';
+}
+function bankImageMime(file) {
+  const ext = path.extname(file).toLowerCase();
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  if (ext === '.webp') return 'image/webp';
+  if (ext === '.gif') return 'image/gif';
+  if (ext === '.bmp') return 'image/bmp';
+  return 'image/png';
+}
+function bankImageDataUri(file) {
+  const buf = fs.readFileSync(file);
+  if (!buf.length || buf.length > BANK_IMAGE_MAX) return '';
+  return 'data:' + bankImageMime(file) + ';base64,' + buf.toString('base64');
+}
+function bankNormalizePayload(raw, subject) {
+  if (!raw || typeof raw !== 'object') throw new Error('题库不是有效对象');
+  if (Number(raw.schema) !== 1) throw new Error('题库 schema 不是 1');
+  if (String(raw.subject || '') !== subject) throw new Error('题库学科与文件名不一致');
+  const judgeIn = Array.isArray(raw.judge) ? raw.judge : [];
+  const choiceIn = Array.isArray(raw.choice) ? raw.choice : [];
+  if (judgeIn.length + choiceIn.length > 5000) throw new Error('单科题库超过 5000 题');
+  const judgeIds = new Set();
+  const choiceIds = new Set();
+  const version = bankCleanText(raw.version, 32) || '未标注';
+  function base(item, index, type) {
+    const tag = (type === 'j' ? '判断题第 ' : '选择题第 ') + (index + 1) + ' 条';
+    const id = bankCleanText(item && item.id, 40);
+    if (!new RegExp('^' + subject + '-' + type + '\\d{1,4}$').test(id)) {
+      throw new Error(tag + ' id 需为 ' + subject + '-' + type + '0001 形式');
+    }
+    const set = type === 'j' ? judgeIds : choiceIds;
+    if (set.has(id)) throw new Error(tag + ' id 重复：' + id);
+    set.add(id);
+    const q = bankCleanText(item.q, 300);
+    const why = bankCleanText(item.why, 500);
+    const h = bankCleanText(item.h, 300);
+    const lv = Number(item.lv);
+    if (q.length < 4) throw new Error(tag + ' 题干过短');
+    if (why.length < 5) throw new Error(tag + ' 解析过短');
+    if (h.length < 3) throw new Error(tag + ' 知识点提示过短');
+    if (![1, 2, 3].includes(lv)) throw new Error(tag + ' 难度需为 1 / 2 / 3');
+    const img = bankImageRel(item.img);
+    if (item.img && !img) throw new Error(tag + ' img 需为相对路径的 png / jpg / webp / gif / bmp');
+    return { id, q, why, h, lv, img, f: bankCleanText(item.f, 500) };
+  }
+  const judge = judgeIn.map((item, i) => {
+    const out = base(item, i, 'j');
+    if (typeof item.a !== 'boolean') throw new Error('判断题第 ' + (i + 1) + ' 条 a 需为 true / false');
+    out.a = item.a;
+    return out;
+  });
+  const choice = choiceIn.map((item, i) => {
+    const out = base(item, i, 'c');
+    const o = Array.isArray(item.o) ? item.o.map((x) => bankCleanText(x, 200)) : [];
+    if (o.length !== 4 || o.some((x) => !x)) throw new Error('选择题第 ' + (i + 1) + ' 条需要 4 个选项');
+    const a = Number(item.a);
+    if (!Number.isInteger(a) || a < 0 || a > 3) throw new Error('选择题第 ' + (i + 1) + ' 条 a 需为 0-3');
+    out.o = o;
+    out.a = a;
+    return out;
+  });
+  return { schema: 1, subject, version, updatedAt: bankCleanText(raw.updatedAt, 32), judge, choice };
+}
+async function bankFetchJson(url, timeoutMs) {
+  const res = await net.fetch(url, {
+    headers: { 'User-Agent': UPDATE_UA, Accept: 'application/json' },
+    signal: AbortSignal.timeout(timeoutMs || 15000)
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > 12 * 1024 * 1024) throw new Error('题库文件过大');
+  return JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, ''));
+}
+async function bankFetchManifest(force) {
+  if (!force && bankManifestCache && Date.now() - bankManifestAt < 5 * 60 * 1000) {
+    return { ok: true, cached: true, ...bankManifestCache };
+  }
+  let lastError = '';
+  for (const url of BANK_MANIFEST_URLS) {
+    try {
+      const raw = await bankFetchJson(url, 7000);
+      if (Number(raw.schema) !== 1 || !Array.isArray(raw.banks)) throw new Error('清单格式不正确');
+      const banks = [];
+      raw.banks.forEach((item) => {
+        if (!bankSubjectValid(item && item.subject)) return;
+        const urls = (Array.isArray(item.urls) ? item.urls : [item.url]).filter(bankUrlAllowed);
+        if (!urls.length) return;
+        banks.push({
+          subject: String(item.subject),
+          version: bankCleanText(item.version, 32) || '未标注',
+          updatedAt: bankCleanText(item.updatedAt, 32),
+          judge: Math.max(0, Number(item.judge) || 0),
+          choice: Math.max(0, Number(item.choice) || 0),
+          urls
+        });
+      });
+      bankManifestCache = {
+        updatedAt: bankCleanText(raw.updatedAt, 32),
+        source: url,
+        banks
+      };
+      bankManifestAt = Date.now();
+      return { ok: true, ...bankManifestCache };
+    } catch (e) {
+      lastError = e.message || String(e);
+    }
+  }
+  return { ok: false, error: '未检测到线上题库', detail: lastError };
+}
+function bankLocalStatus() {
+  const banks = {};
+  const errors = [];
+  BANK_SUBJECTS.forEach((subject) => {
+    const file = bankFilePath(subject);
+    if (!fs.existsSync(file)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+      const data = bankNormalizePayload(raw, subject);
+      banks[subject] = {
+        version: data.version,
+        updatedAt: data.updatedAt,
+        judge: data.judge.length,
+        choice: data.choice.length
+      };
+    } catch (e) {
+      errors.push({ subject, error: e.message });
+    }
+  });
+  return { banks, errors };
+}
+function bankAttachImages(data, subject) {
+  const root = path.join(BANK_DIR, subject);
+  data.judge.concat(data.choice).forEach((item) => {
+    if (!item.img) return;
+    try {
+      const uri = bankImageDataUri(path.join(root, ...item.img.split('/')));
+      if (uri) item.imgData = uri;
+      else item.imgMissing = true;
+    } catch (e) {
+      item.imgMissing = true;
+    }
+  });
+  return data;
+}
+function bankReadLocal() {
+  const banks = {};
+  const errors = [];
+  BANK_SUBJECTS.forEach((subject) => {
+    const file = bankFilePath(subject);
+    if (!fs.existsSync(file)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+      banks[subject] = bankAttachImages(bankNormalizePayload(raw, subject), subject);
+    } catch (e) {
+      errors.push({ subject, error: e.message });
+    }
+  });
+  return { banks, errors };
+}
+
 const SKINS = [
   { id: 'board', name: '黑板粉笔' },
   { id: 'starry', name: '星河夜航' },
@@ -5657,6 +5865,96 @@ function wireIpc() {
     return { ok: true };
   });
   ipcMain.on('knowledge:close', () => goHomeView());
+
+  /* ---------------- 外部题库：状态 / 检测 / 下载 / 删除 ---------------- */
+  ipcMain.handle('bank:status', () => {
+    fs.mkdirSync(BANK_DIR, { recursive: true });
+    const local = bankLocalStatus();
+    return { ok: true, dir: BANK_DIR, banks: local.banks, errors: local.errors };
+  });
+  ipcMain.handle('bank:check', () => bankFetchManifest(true));
+  ipcMain.handle('bank:load', () => {
+    const local = bankReadLocal();
+    return { ok: true, dir: BANK_DIR, banks: local.banks, errors: local.errors };
+  });
+  ipcMain.handle('bank:download', async (_e, subject) => {
+    if (!bankSubjectValid(subject)) return { ok: false, error: '学科不存在' };
+    const man = await bankFetchManifest(false);
+    if (!man.ok) return man;
+    const entry = (man.banks || []).find((b) => b.subject === subject);
+    if (!entry) return { ok: false, error: '线上暂无该科题库' };
+    let lastError = '';
+    for (const url of entry.urls) {
+      try {
+        const raw = await bankFetchJson(url);
+        const data = bankNormalizePayload(raw, subject);
+        fs.mkdirSync(BANK_DIR, { recursive: true });
+        const file = bankFilePath(subject);
+        const tmp = file + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+        try {
+          fs.renameSync(tmp, file);
+        } catch {
+          fs.copyFileSync(tmp, file);
+          fs.unlinkSync(tmp);
+        }
+        /* 下载题目配图：以题库文件 URL 为基准，逐段编码相对路径 */
+        const base = url.slice(0, url.lastIndexOf('/') + 1);
+        const rels = Array.from(new Set(data.judge.concat(data.choice).map((x) => x.img).filter(Boolean)));
+        const missing = [];
+        for (const rel of rels) {
+          const target = path.join(BANK_DIR, subject, ...rel.split('/'));
+          try {
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            const imgRes = await net.fetch(base + rel.split('/').map(encodeURIComponent).join('/'), {
+              headers: { 'User-Agent': UPDATE_UA },
+              signal: AbortSignal.timeout(20000)
+            });
+            if (!imgRes.ok) throw new Error('HTTP ' + imgRes.status);
+            const buf = Buffer.from(await imgRes.arrayBuffer());
+            if (!buf.length || buf.length > BANK_IMAGE_MAX) throw new Error('图片为空或超过 3 MB');
+            fs.writeFileSync(target, buf);
+          } catch (e) {
+            missing.push(rel);
+          }
+        }
+        appendLog('BANK_DOWNLOAD', {
+          subject, version: data.version, judge: data.judge.length, choice: data.choice.length,
+          images: rels.length, missing: missing.length, source: url
+        });
+        return {
+          ok: true, subject, version: data.version,
+          judge: data.judge.length, choice: data.choice.length,
+          images: rels.length - missing.length, missingImages: missing, dir: BANK_DIR
+        };
+      } catch (e) {
+        lastError = e.message || String(e);
+      }
+    }
+    return { ok: false, error: '题库下载失败', detail: lastError };
+  });
+  ipcMain.handle('bank:remove', (_e, subject) => {
+    if (!bankSubjectValid(subject)) return { ok: false, error: '学科不存在' };
+    try {
+      const file = bankFilePath(subject);
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+      const imgDir = path.join(BANK_DIR, subject);
+      if (fs.existsSync(imgDir)) fs.rmSync(imgDir, { recursive: true, force: true });
+      appendLog('BANK_REMOVE', { subject });
+      return { ok: true, subject };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+  ipcMain.handle('bank:open-dir', async () => {
+    try {
+      fs.mkdirSync(BANK_DIR, { recursive: true });
+      const err = await shell.openPath(BANK_DIR);
+      return err ? { ok: false, error: err } : { ok: true, dir: BANK_DIR };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
 
   /* ---------------- AI 大模型 IPC ---------------- */
   ipcMain.handle('ai:config', () => {

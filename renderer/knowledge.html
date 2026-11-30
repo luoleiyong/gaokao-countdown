@@ -33,7 +33,9 @@
         <button class="k-tab" type="button" data-page="judge" role="tab" aria-selected="false">知识判断</button>
         <button class="k-tab" type="button" data-page="choice" role="tab" aria-selected="false">选择题</button>
       </nav>
-      <div class="k-topbar__right" aria-hidden="true"></div>
+      <div class="k-topbar__right">
+        <button class="k-bankbtn" id="kBankBtn" type="button">题库下载</button>
+      </div>
     </header>
 
     <div class="k-body">
@@ -140,6 +142,10 @@
                   <span class="k-judge-no" id="jNo">第 1 题</span>
                 </div>
                 <div class="k-judge-q" id="jQuestion">—</div>
+                <div class="k-q-image" id="jImage" hidden>
+                  <img alt="题目配图" />
+                  <span class="k-q-image__miss">题目配图缺失，请重新下载题库</span>
+                </div>
                 <div class="k-judge-hintbox" id="jHintToggle" role="button" tabindex="0" aria-expanded="false" aria-controls="jHintDrawer" title="展开知识点提示">
                   <div class="k-judge-hintbox__bar">
                     <span>知识点提示</span>
@@ -215,6 +221,10 @@
                   <span class="k-judge-no" id="cNo">第 1 题</span>
                 </div>
                 <div class="k-judge-q" id="cQuestion">—</div>
+                <div class="k-q-image" id="cImage" hidden>
+                  <img alt="题目配图" />
+                  <span class="k-q-image__miss">题目配图缺失，请重新下载题库</span>
+                </div>
                 <div class="k-judge-hintbox" id="cHintToggle" role="button" tabindex="0" aria-expanded="false" aria-controls="cHintDrawer" title="展开知识点提示">
                   <div class="k-judge-hintbox__bar">
                     <span>知识点提示</span>
@@ -239,6 +249,27 @@
         </section>
       </main>
     </div>
+  </div>
+</div>
+
+<!-- ======================= 题库下载 ======================= -->
+<div class="modal" id="bankModal" hidden>
+  <div class="modal__backdrop" data-bank-close></div>
+  <div class="modal__box k-bank-box" role="dialog" aria-modal="true" aria-labelledby="bankTitle">
+    <header class="k-bank-head">
+      <div class="k-bank-head__text">
+        <h3 id="bankTitle">题库下载</h3>
+        <p>从 GitHub 获取各科题库，下载后自动加入知识判断与选择题。</p>
+      </div>
+      <button class="win-btn" id="bankClose" type="button" title="关闭">×</button>
+    </header>
+    <div class="k-bank-tip" id="bankTip">正在检测线上题库…</div>
+    <div class="k-bank-list" id="bankList"></div>
+    <footer class="k-bank-foot">
+      <button class="btn-ghost" id="bankOpenDir" type="button">打开下载目录</button>
+      <button class="btn-ghost" id="bankRecheck" type="button">重新检测</button>
+      <button class="btn-primary" id="bankDownload" type="button">下载所选</button>
+    </footer>
   </div>
 </div>
 

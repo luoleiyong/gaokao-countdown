@@ -83,7 +83,13 @@ const bridge = window.gaokao || {
   aiConfig: async () => ({ ok: false, enabled: false }),
   aiSaveConfig: async () => ({ ok: false, error: '当前环境不支持保存设置' }),
   aiAsk: async () => ({ ok: false, error: '当前环境不支持 AI 检索' }),
-  aiHot: async () => ({ ok: false })
+  aiHot: async () => ({ ok: false }),
+  bankStatus: async () => ({ ok: false, banks: {} }),
+  bankCheck: async () => ({ ok: false, error: '当前环境不支持题库下载' }),
+  bankLoad: async () => ({ ok: true, banks: {} }),
+  bankDownload: async () => ({ ok: false, error: '当前环境不支持题库下载' }),
+  bankRemove: async () => ({ ok: false, error: '当前环境不支持题库删除' }),
+  bankOpenDir: async () => ({ ok: false, error: '当前环境不支持打开目录' })
 };
 
 const STORE_KEY = 'gk-know-drawn-v1';
@@ -220,6 +226,9 @@ function judgeTotal() {
 function judgeGrandTotal() {
   return SUBJECTS.reduce((sum, s) => sum + JUDGE_ALL.filter((x) => x.subject === s.id).length, 0);
 }
+function judgeCountOf(subject) {
+  return JUDGE_ALL.filter((x) => x.subject === subject).length;
+}
 function judgeAnswered(lv) {
   const ids = new Set(judgeSubjects());
   const target = lv == null ? state.judge.lv : lv;
@@ -291,6 +300,9 @@ function choiceTotal() {
 function choiceGrandTotal() {
   return SUBJECTS.reduce((sum, s) => sum + CHOICE_ALL.filter((x) => x.subject === s.id).length, 0);
 }
+function choiceCountOf(subject) {
+  return CHOICE_ALL.filter((x) => x.subject === subject).length;
+}
 function choiceAnswered(lv) {
   const ids = new Set(choiceSubjects());
   const target = lv == null ? state.choice.lv : lv;
@@ -325,6 +337,84 @@ function choicePool(lv) {
 }
 function choiceItemOf(subject, index) {
   return CHOICE_ALL.find((x) => x.subject === subject && x.index === index) || null;
+}
+
+/* ---------------- 外部题库：合并进判断 / 选择题 ---------------- */
+function applyExternalBanks(banks) {
+  for (let i = JUDGE_ALL.length - 1; i >= 0; i -= 1) {
+    if (JUDGE_ALL[i].external) JUDGE_ALL.splice(i, 1);
+  }
+  for (let i = CHOICE_ALL.length - 1; i >= 0; i -= 1) {
+    if (CHOICE_ALL[i].external) CHOICE_ALL.splice(i, 1);
+  }
+  Object.keys(banks || {}).forEach((subject) => {
+    const meta = SUBJECT_META.find((s) => s.id === subject);
+    if (!meta) return;
+    const data = banks[subject] || {};
+    const usedJudge = new Set(JUDGE_ALL.filter((x) => x.subject === subject).map((x) => x.index));
+    const usedChoice = new Set(CHOICE_ALL.filter((x) => x.subject === subject).map((x) => x.index));
+    (data.judge || []).forEach((item, i) => {
+      const m = String(item.id || '').match(/(\d{1,4})$/);
+      let index = 1000 + (m ? Number(m[1]) : i + 1);
+      while (usedJudge.has(index)) index += 1000;
+      usedJudge.add(index);
+      JUDGE_ALL.push({
+        subject,
+        subjectName: meta.name,
+        color: meta.color,
+        index,
+        external: true,
+        bankVersion: data.version || '',
+        q: item.q || '',
+        a: !!item.a,
+        why: item.why || '',
+        h: item.h || '',
+        lv: Number(item.lv) || 2,
+        img: item.img || '',
+        imgData: item.imgData || '',
+        imgMissing: !!item.imgMissing,
+        f: item.f || ''
+      });
+    });
+    (data.choice || []).forEach((item, i) => {
+      const m = String(item.id || '').match(/(\d{1,4})$/);
+      let index = 1000 + (m ? Number(m[1]) : i + 1);
+      while (usedChoice.has(index)) index += 1000;
+      usedChoice.add(index);
+      CHOICE_ALL.push({
+        subject,
+        subjectName: meta.name,
+        color: meta.color,
+        index,
+        external: true,
+        bankVersion: data.version || '',
+        q: item.q || '',
+        o: Array.isArray(item.o) ? item.o.slice(0, 4) : [],
+        a: Number(item.a) || 0,
+        why: item.why || '',
+        h: item.h || '',
+        lv: Number(item.lv) || 2,
+        img: item.img || '',
+        imgData: item.imgData || '',
+        imgMissing: !!item.imgMissing,
+        f: item.f || ''
+      });
+    });
+  });
+  if (state.judge.current && state.judge.current.external && !JUDGE_ALL.includes(state.judge.current)) {
+    state.judge.current = null;
+    state.judge.answered = false;
+    showJudgeEmpty(true);
+  }
+  if (state.choice.current && state.choice.current.external && !CHOICE_ALL.includes(state.choice.current)) {
+    state.choice.current = null;
+    state.choice.answered = false;
+    showChoiceEmpty(true);
+  }
+  renderSubjects();
+  updateJudgeStat();
+  updateChoiceStat();
+  updateSideFoot();
 }
 
 /* ---------------- 题库组装 ---------------- */
@@ -387,7 +477,12 @@ async function init() {
   loadJudge();
   loadChoice();
   state.aiHistory = loadAiHistory();
+  let bankPayload = null;
+  try {
+    bankPayload = bridge.bankLoad ? await bridge.bankLoad() : null;
+  } catch (e) { /* 外部题库读取失败时只用内置题库 */ }
   buildAll();
+  if (bankPayload && bankPayload.ok) applyExternalBanks(bankPayload.banks);
   $('kTotal').textContent = ALL.length;
   renderSubjects();
   updateStat();
@@ -397,6 +492,7 @@ async function init() {
   bindJudge();
   updateChoiceStat();
   bindChoice();
+  bindBank();
   updateSideFoot();
 
   $('kDraw').addEventListener('click', () => beginDraw(false));
@@ -406,6 +502,12 @@ async function init() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      const bankModal = $('bankModal');
+      if (bankModal && !bankModal.hidden) {
+        e.preventDefault();
+        closeBankModal();
+        return;
+      }
       const modal = $('aiModal');
       if (modal && !modal.hidden) {
         e.preventDefault();
@@ -652,13 +754,13 @@ function renderJudgeDrawer(subject) {
   drawer.appendChild(stat);
   const listBox = document.createElement('div');
   listBox.className = 'k-drawer__list';
-  list.forEach((it) => {
+  list.forEach((it, i) => {
     const row = document.createElement('button');
     row.type = 'button';
     row.className = 'k-drawer__item' + (doneSet.has(it.index) ? ' drawn' : '');
     row.dataset.index = String(it.index);
     const no = document.createElement('span');
-    no.textContent = String(it.index).padStart(2, '0');
+    no.textContent = String(i + 1).padStart(2, '0');
     const title = document.createElement('em');
     title.textContent = `【${judgeLevelName(it.lv)}】` + (it.q.length > 20 ? it.q.slice(0, 20) + '…' : it.q);
     const mark = document.createElement('i');
@@ -974,6 +1076,26 @@ function renderJudgeHint(q) {
   $('jHintCredit').hidden = q.subject !== 'chemistry';
   setHintOpen(false);
 }
+function renderQuestionImage(boxId, q) {
+  const box = $(boxId);
+  if (!box) return;
+  const img = box.querySelector('img');
+  box.hidden = true;
+  box.classList.remove('is-missing');
+  if (img) {
+    img.removeAttribute('src');
+    img.hidden = false;
+  }
+  if (!q || !q.img) return;
+  if (q.imgData) {
+    if (img) img.src = q.imgData;
+    box.hidden = false;
+  } else if (q.imgMissing) {
+    if (img) img.hidden = true;
+    box.classList.add('is-missing');
+    box.hidden = false;
+  }
+}
 function showJudgeQuestion(q) {
   const j = state.judge;
   j.current = q;
@@ -992,8 +1114,10 @@ function showJudgeQuestion(q) {
   $('jChallengeResult').hidden = true;
   document.body.classList.remove('judge-left', 'judge-right');
   $('jSubject').textContent = q.subjectName;
-  $('jNo').textContent = `第 ${q.index} 题 · ${judgeLevelName(q.lv)} / 共 ${(JUDGE[q.subject] || []).length} 题`;
+  const jPos = JUDGE_ALL.filter((x) => x.subject === q.subject).indexOf(q) + 1;
+  $('jNo').textContent = `第 ${jPos} 题 · ${judgeLevelName(q.lv)} / 共 ${judgeCountOf(q.subject)} 题`;
   $('jQuestion').innerHTML = kRichText(q.q);
+  renderQuestionImage('jImage', q);
   $('jFormula').hidden = !q.f;
   $('jFormula').innerHTML = q.f ? kFormulaBlock(q.f) : '';
   $('jHintToggle').classList.toggle('has-formula', !!q.f);
@@ -1233,8 +1357,10 @@ function showChoiceQuestion(q) {
   const card = $('cCard');
   card.classList.remove('is-right', 'is-wrong', 'is-answered');
   $('cSubject').textContent = q.subjectName;
-  $('cNo').textContent = `第 ${q.index} 题 · ${judgeLevelName(q.lv)} / 共 ${(CHOICE[q.subject] || []).length} 题`;
+  const cPos = CHOICE_ALL.filter((x) => x.subject === q.subject).indexOf(q) + 1;
+  $('cNo').textContent = `第 ${cPos} 题 · ${judgeLevelName(q.lv)} / 共 ${choiceCountOf(q.subject)} 题`;
   $('cQuestion').innerHTML = kRichText(q.q);
+  renderQuestionImage('cImage', q);
   renderChoiceHint(q);
   renderChoiceOptions(q);
   $('cAnswer').hidden = true;
@@ -1333,13 +1459,13 @@ function renderChoiceDrawer(subject) {
   drawer.appendChild(stat);
   const listBox = document.createElement('div');
   listBox.className = 'k-drawer__list';
-  list.forEach((it) => {
+  list.forEach((it, i) => {
     const row = document.createElement('button');
     row.type = 'button';
     row.className = 'k-drawer__item' + (doneSet.has(it.index) ? ' drawn' : '');
     row.dataset.index = String(it.index);
     const no = document.createElement('span');
-    no.textContent = String(it.index).padStart(2, '0');
+    no.textContent = String(i + 1).padStart(2, '0');
     const title = document.createElement('em');
     title.textContent = `【${judgeLevelName(it.lv)}】` + (it.q.length > 20 ? it.q.slice(0, 20) + '…' : it.q);
     const mark = document.createElement('i');
@@ -1397,6 +1523,181 @@ function bindChoice() {
     updateChoiceStat();
   });
 }
+/* ---------------- 题库下载 ---------------- */
+let bankLocalCache = {};
+let bankLocalDir = '';
+let bankOnlineCache = null;
+let bankBusy = false;
+
+function bankMetaOf(id) {
+  return SUBJECT_META.find((s) => s.id === id);
+}
+function renderBankList() {
+  const list = $('bankList');
+  if (!list) return;
+  list.innerHTML = '';
+  let selectable = 0;
+  SUBJECT_META.forEach((meta) => {
+    const local = bankLocalCache[meta.id];
+    const online = Array.isArray(bankOnlineCache)
+      ? bankOnlineCache.find((b) => b.subject === meta.id)
+      : null;
+    const row = document.createElement('div');
+    row.className = 'k-bank-row' + (!online ? ' is-off' : '');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.value = meta.id;
+    check.disabled = !online || bankBusy;
+    if (online) selectable += 1;
+    const name = document.createElement('span');
+    name.className = 'k-bank-name';
+    name.textContent = meta.name;
+    const info = document.createElement('span');
+    info.className = 'k-bank-meta';
+    info.textContent = local
+      ? `已下载：判断 ${local.judge} · 选择 ${local.choice} · v${local.version}`
+      : '尚未下载';
+    const stateText = document.createElement('span');
+    stateText.className = 'k-bank-state' + (online ? '' : ' is-off');
+    stateText.textContent = online
+      ? `线上：判断 ${online.judge} · 选择 ${online.choice}`
+      : '线上暂无';
+    row.appendChild(check);
+    row.appendChild(name);
+    row.appendChild(info);
+    row.appendChild(stateText);
+    if (local) {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'k-bank-del';
+      del.dataset.del = meta.id;
+      del.textContent = '删除';
+      row.appendChild(del);
+    } else {
+      const holder = document.createElement('span');
+      row.appendChild(holder);
+    }
+    list.appendChild(row);
+  });
+  $('bankDownload').disabled = bankBusy || !selectable;
+}
+async function refreshBankModal() {
+  if (bankBusy) return;
+  $('bankTip').textContent = '正在检测线上题库…';
+  try {
+    const local = await bridge.bankStatus();
+    if (local && local.ok) {
+      bankLocalCache = local.banks || {};
+      bankLocalDir = local.dir || '';
+    }
+  } catch (e) { /* 忽略，保留已有状态 */ }
+  renderBankList();
+  try {
+    const online = await bridge.bankCheck();
+    if (online && online.ok) {
+      bankOnlineCache = online.banks || [];
+      const n = bankOnlineCache.length;
+      $('bankTip').textContent = n
+        ? `检测到 ${n} 科线上题库。勾选科目后点「下载所选」，下载后会立即加入知识判断与选择题。`
+        : '线上清单里还没有题库。整理好题库后上传到 GitHub，这里就能检测到。';
+    } else {
+      bankOnlineCache = null;
+      $('bankTip').textContent = '未检测到线上题库。可以先把整理好的题库文件放到本机题库目录，后续上传 GitHub 后再从这里下载。目录：' + (bankLocalDir || '见「打开题库目录」');
+    }
+  } catch (e) {
+    bankOnlineCache = null;
+    $('bankTip').textContent = '检测线上题库失败，请检查网络后重试。';
+  }
+  renderBankList();
+}
+function openBankModal() {
+  $('bankModal').hidden = false;
+  refreshBankModal();
+}
+function closeBankModal() {
+  $('bankModal').hidden = true;
+}
+async function downloadSelectedBanks() {
+  if (bankBusy) return;
+  const ids = Array.from(document.querySelectorAll('#bankList input[type="checkbox"]:checked')).map((x) => x.value);
+  if (!ids.length) {
+    $('bankTip').textContent = '请先勾选要下载的科目。';
+    return;
+  }
+  bankBusy = true;
+  $('bankDownload').textContent = '下载中…';
+  renderBankList();
+  let okCount = 0;
+  const failed = [];
+  for (const subject of ids) {
+    $('bankTip').textContent = `正在下载${(bankMetaOf(subject) || {}).name || subject}题库…`;
+    try {
+      const res = await bridge.bankDownload(subject);
+      if (res && res.ok) okCount += 1;
+      else failed.push(`${(bankMetaOf(subject) || {}).name || subject}：${(res && res.error) || '下载失败'}`);
+    } catch (e) {
+      failed.push(`${(bankMetaOf(subject) || {}).name || subject}：${e.message}`);
+    }
+  }
+  try {
+    const load = await bridge.bankLoad();
+    if (load && load.ok) {
+      applyExternalBanks(load.banks || {});
+      bankLocalDir = load.dir || bankLocalDir;
+      bankLocalCache = {};
+      Object.keys(load.banks || {}).forEach((subject) => {
+        const b = load.banks[subject];
+        bankLocalCache[subject] = { version: b.version, judge: (b.judge || []).length, choice: (b.choice || []).length };
+      });
+    }
+  } catch (e) { /* 下载后加载失败时保留旧题库 */ }
+  bankBusy = false;
+  $('bankDownload').textContent = '下载所选';
+  renderBankList();
+  $('bankTip').textContent = failed.length
+    ? `已下载 ${okCount} 科；失败：${failed.join('；')}`
+    : `已下载 ${okCount} 科题库，已加入知识判断与选择题。`;
+}
+async function removeDownloadedBank(subject) {
+  const meta = bankMetaOf(subject);
+  const label = meta ? meta.name : subject;
+  if (!window.confirm(`删除已下载的${label}题库？内置题库不受影响，之后可以重新下载。`)) return;
+  try {
+    await bridge.bankRemove(subject);
+    const load = await bridge.bankLoad();
+    if (load && load.ok) {
+      applyExternalBanks(load.banks || {});
+      bankLocalDir = load.dir || bankLocalDir;
+      bankLocalCache = {};
+      Object.keys(load.banks || {}).forEach((id) => {
+        const b = load.banks[id];
+        bankLocalCache[id] = { version: b.version, judge: (b.judge || []).length, choice: (b.choice || []).length };
+      });
+    }
+    renderBankList();
+    $('bankTip').textContent = `已删除${label}的下载题库。`;
+  } catch (e) {
+    $('bankTip').textContent = '删除失败：' + e.message;
+  }
+}
+function bindBank() {
+  if (!$('kBankBtn')) return;
+  $('kBankBtn').addEventListener('click', openBankModal);
+  $('bankClose').addEventListener('click', closeBankModal);
+  $('bankModal').querySelector('[data-bank-close]').addEventListener('click', closeBankModal);
+  $('bankRecheck').addEventListener('click', refreshBankModal);
+  $('bankDownload').addEventListener('click', downloadSelectedBanks);
+  $('bankOpenDir').addEventListener('click', async () => {
+    const res = await bridge.bankOpenDir();
+    if (res && !res.ok) $('bankTip').textContent = '打开目录失败：' + (res.error || '未知错误');
+  });
+  $('bankList').addEventListener('click', (e) => {
+    const del = e.target.closest('.k-bank-del');
+    if (!del || bankBusy) return;
+    removeDownloadedBank(del.dataset.del);
+  });
+}
+
 function switchPage(name) {
   const next = name === 'choice' ? 'choice' : (name === 'judge' ? 'judge' : 'sign');
   if (state.page === next) return;

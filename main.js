@@ -29,7 +29,8 @@ const VIP_FILE = path.join(USER_DIR, 'vip.json');
 const LOG_NAME = '启动日志.txt';
 
 /* ---------------- 外部题库：下载目录、清单与校验 ---------------- */
-const BANK_DIR = path.join(USER_DIR, 'question-banks');
+/* 旧版缓存位置：题库曾放在用户数据目录，3.3.9 起统一放到备份目录下的「题库」 */
+const LEGACY_BANK_DIR = path.join(USER_DIR, 'question-banks');
 const BANK_SUBJECTS = ['chinese', 'math', 'english', 'japanese', 'physics', 'chemistry', 'biology', 'politics', 'history', 'geography'];
 /* 题库放在仓库 题库/manifest.json；优先 jsDelivr，GitHub 直连兜底 */
 const BANK_MANIFEST_URLS = [
@@ -46,7 +47,7 @@ function bankSubjectValid(subject) {
   return BANK_SUBJECTS.includes(String(subject || ''));
 }
 function bankFilePath(subject) {
-  return path.join(BANK_DIR, subject + '.json');
+  return path.join(bankDir(), subject + '.json');
 }
 function bankUrlAllowed(value) {
   try {
@@ -206,8 +207,36 @@ function bankLocalStatus() {
   });
   return { banks, errors };
 }
+/* 题库版本按日期比较：2026-12-01 / 2026-12-01.2；非日期版本视为最早 */
+function bankVersionKey(value) {
+  const m = String(value || '').match(/(\d{4})[-./]?(\d{2})[-./]?(\d{2})(?:[-.](\d+))?/);
+  if (!m) return 0;
+  return Number(m[1]) * 1000000 + Number(m[2]) * 10000 + Number(m[3]) * 100 + Math.min(99, Number(m[4]) || 0);
+}
+function bankLocalEntry(subject) {
+  const file = bankFilePath(subject);
+  if (!fs.existsSync(file)) return null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    const judge = Array.isArray(raw.judge) ? raw.judge : [];
+    const choice = Array.isArray(raw.choice) ? raw.choice : [];
+    const ids = new Set();
+    judge.concat(choice).forEach((it) => {
+      const id = bankCleanText(it && it.id, 40);
+      if (id) ids.add(id);
+    });
+    return {
+      version: bankCleanText(raw.version, 32) || '未标注',
+      updatedAt: bankCleanText(raw.updatedAt, 32),
+      count: ids.size,
+      ids
+    };
+  } catch {
+    return null;
+  }
+}
 function bankAttachImages(data, subject) {
-  const root = path.join(BANK_DIR, subject);
+  const root = path.join(bankDir(), subject);
   data.judge.concat(data.choice).forEach((item) => {
     if (!item.img) return;
     try {
@@ -974,6 +1003,55 @@ function backupDirInfo() {
 }
 function backupDir() {
   return backupDirInfo().dir;
+}
+/* ---------------- 题库目录：跟随备份目录，统一放在「备份目录\题库」 ---------------- */
+let bankDirCurrent = '';
+function bankDir() {
+  return path.join(backupDir(), '题库');
+}
+/* 递归把 src 中目标不存在的文件补到 dst（不覆盖），成功后再删除 src */
+function mergeDirInto(src, dst) {
+  const stack = [''];
+  while (stack.length) {
+    const rel = stack.pop();
+    const s = rel ? path.join(src, rel) : src;
+    const d = rel ? path.join(dst, rel) : dst;
+    let entries = [];
+    try { entries = fs.readdirSync(s, { withFileTypes: true }); } catch { continue; }
+    entries.forEach((ent) => {
+      const r = rel ? path.join(rel, ent.name) : ent.name;
+      if (ent.isDirectory()) {
+        fs.mkdirSync(path.join(dst, r), { recursive: true });
+        stack.push(r);
+      } else {
+        const target = path.join(dst, r);
+        if (!fs.existsSync(target)) {
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.copyFileSync(path.join(src, r), target);
+        }
+      }
+    });
+  }
+}
+/* 首次访问或备份目录变化时，把旧缓存 / 旧备份目录里的题库迁移到当前备份目录 */
+function ensureBankDir() {
+  const dir = bankDir();
+  if (bankDirCurrent === dir && fs.existsSync(dir)) return dir;
+  fs.mkdirSync(dir, { recursive: true });
+  const sources = [];
+  if (bankDirCurrent && bankDirCurrent !== dir && fs.existsSync(bankDirCurrent)) sources.push(bankDirCurrent);
+  if (LEGACY_BANK_DIR !== dir && fs.existsSync(LEGACY_BANK_DIR)) sources.push(LEGACY_BANK_DIR);
+  sources.forEach((src) => {
+    try {
+      mergeDirInto(src, dir);
+      fs.rmSync(src, { recursive: true, force: true });
+      appendLog('BANK_DIR_MIGRATE', { from: src, to: dir });
+    } catch (e) {
+      appendLog('BANK_DIR_MIGRATE_ERR', { from: src, to: dir, message: e.message });
+    }
+  });
+  bankDirCurrent = dir;
+  return dir;
 }
 /* 安装向导写的提示文件可能来自不同 NSIS 编码：UTF-16（含/不含 BOM）或本地 ANSI（GBK），逐个兼容 */
 function decodeHintBuffer(buf) {
@@ -4803,6 +4881,8 @@ function wireIpc() {
         if (!check.ok) return { ok: false, error: check.error };
         store.backupDir = check.dir;
       }
+      /* 备份位置变化时，已下载题库跟着迁移到新目录 */
+      ensureBankDir();
     }
     saveStore();
     appendLog('SETTINGS', { targetDate: store.targetDate, petScale });
@@ -4917,6 +4997,7 @@ function wireIpc() {
       store.backupDir = check.dir;
       saveStore();
       appendLog('BACKUP_DIR', { dir: check.dir });
+      ensureBankDir();
       runAutoBackup(true);
       return backupPayload();
     } catch (e) {
@@ -4928,6 +5009,7 @@ function wireIpc() {
     store.backupDir = '';
     saveStore();
     appendLog('BACKUP_DIR', { dir: defaultBackupDir(), reset: true });
+    ensureBankDir();
     runAutoBackup(true);
     return backupPayload();
   });
@@ -5868,14 +5950,54 @@ function wireIpc() {
 
   /* ---------------- 外部题库：状态 / 检测 / 下载 / 删除 ---------------- */
   ipcMain.handle('bank:status', () => {
-    fs.mkdirSync(BANK_DIR, { recursive: true });
+    const dir = ensureBankDir();
     const local = bankLocalStatus();
-    return { ok: true, dir: BANK_DIR, banks: local.banks, errors: local.errors };
+    return { ok: true, dir, banks: local.banks, errors: local.errors };
   });
-  ipcMain.handle('bank:check', () => bankFetchManifest(true));
+  ipcMain.handle('bank:check', async () => {
+    ensureBankDir();
+    const man = await bankFetchManifest(true);
+    if (!man.ok) return man;
+    const banks = [];
+    for (const entry of man.banks || []) {
+      const local = bankLocalEntry(entry.subject);
+      const remoteKey = bankVersionKey(entry.version);
+      const localKey = local ? bankVersionKey(local.version) : -1;
+      /* 已下载且线上版本不晚于本地：视为最新，不再提示可下载 */
+      const needsUpdate = !local || remoteKey > localKey;
+      let added = 0;
+      let remoteCount = entry.judge + entry.choice;
+      if (needsUpdate && local) {
+        /* 有新版本时拉一次题库，按 id 统计新增题数（清单总数只作兜底） */
+        for (const url of entry.urls) {
+          try {
+            const raw = await bankFetchJson(url, 10000);
+            const judge = Array.isArray(raw.judge) ? raw.judge : [];
+            const choice = Array.isArray(raw.choice) ? raw.choice : [];
+            remoteCount = judge.length + choice.length;
+            judge.concat(choice).forEach((it) => {
+              const id = bankCleanText(it && it.id, 40);
+              if (id && !local.ids.has(id)) added += 1;
+            });
+            break;
+          } catch { /* 统计失败时按清单总数处理 */ }
+        }
+      }
+      banks.push({
+        ...entry,
+        needsUpdate,
+        added: needsUpdate ? added : 0,
+        remoteCount,
+        localVersion: local ? local.version : '',
+        localCount: local ? local.count : 0
+      });
+    }
+    return { ok: true, updatedAt: man.updatedAt, source: man.source, banks };
+  });
   ipcMain.handle('bank:load', () => {
+    const dir = ensureBankDir();
     const local = bankReadLocal();
-    return { ok: true, dir: BANK_DIR, banks: local.banks, errors: local.errors };
+    return { ok: true, dir, banks: local.banks, errors: local.errors };
   });
   ipcMain.handle('bank:download', async (_e, subject) => {
     if (!bankSubjectValid(subject)) return { ok: false, error: '学科不存在' };
@@ -5888,8 +6010,25 @@ function wireIpc() {
       try {
         const raw = await bankFetchJson(url);
         const data = bankNormalizePayload(raw, subject);
-        fs.mkdirSync(BANK_DIR, { recursive: true });
+        const dir = ensureBankDir();
         const file = bankFilePath(subject);
+        /* 读旧题库：按 id 判断哪些是新增题，旧配图不重复下载 */
+        let prev = null;
+        try {
+          if (fs.existsSync(file)) {
+            prev = bankNormalizePayload(JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')), subject);
+          }
+        } catch { prev = null; }
+        const prevIds = new Set();
+        const prevImg = new Map();
+        if (prev) {
+          prev.judge.concat(prev.choice).forEach((x) => {
+            prevIds.add(x.id);
+            prevImg.set(x.id, x.img || '');
+          });
+        }
+        let added = 0;
+        data.judge.concat(data.choice).forEach((x) => { if (!prevIds.has(x.id)) added += 1; });
         const tmp = file + '.tmp';
         fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
         try {
@@ -5898,12 +6037,18 @@ function wireIpc() {
           fs.copyFileSync(tmp, file);
           fs.unlinkSync(tmp);
         }
-        /* 下载题目配图：以题库文件 URL 为基准，逐段编码相对路径 */
+        /* 下载题目配图：只取新增题、配图有变化或本地缺失的图片，以题库 URL 为基准逐段编码 */
         const base = url.slice(0, url.lastIndexOf('/') + 1);
-        const rels = Array.from(new Set(data.judge.concat(data.choice).map((x) => x.img).filter(Boolean)));
+        const need = [];
+        data.judge.concat(data.choice).forEach((x) => {
+          if (!x.img) return;
+          const target = path.join(dir, subject, ...x.img.split('/'));
+          if (!prevIds.has(x.id) || prevImg.get(x.id) !== x.img || !fs.existsSync(target)) need.push(x.img);
+        });
+        const rels = Array.from(new Set(need));
         const missing = [];
         for (const rel of rels) {
-          const target = path.join(BANK_DIR, subject, ...rel.split('/'));
+          const target = path.join(dir, subject, ...rel.split('/'));
           try {
             fs.mkdirSync(path.dirname(target), { recursive: true });
             const imgRes = await net.fetch(base + rel.split('/').map(encodeURIComponent).join('/'), {
@@ -5920,12 +6065,12 @@ function wireIpc() {
         }
         appendLog('BANK_DOWNLOAD', {
           subject, version: data.version, judge: data.judge.length, choice: data.choice.length,
-          images: rels.length, missing: missing.length, source: url
+          added, images: rels.length, missing: missing.length, source: url
         });
         return {
-          ok: true, subject, version: data.version,
+          ok: true, subject, version: data.version, added,
           judge: data.judge.length, choice: data.choice.length,
-          images: rels.length - missing.length, missingImages: missing, dir: BANK_DIR
+          images: rels.length - missing.length, missingImages: missing, dir
         };
       } catch (e) {
         lastError = e.message || String(e);
@@ -5936,9 +6081,10 @@ function wireIpc() {
   ipcMain.handle('bank:remove', (_e, subject) => {
     if (!bankSubjectValid(subject)) return { ok: false, error: '学科不存在' };
     try {
+      const dir = ensureBankDir();
       const file = bankFilePath(subject);
       if (fs.existsSync(file)) fs.unlinkSync(file);
-      const imgDir = path.join(BANK_DIR, subject);
+      const imgDir = path.join(dir, subject);
       if (fs.existsSync(imgDir)) fs.rmSync(imgDir, { recursive: true, force: true });
       appendLog('BANK_REMOVE', { subject });
       return { ok: true, subject };
@@ -5948,9 +6094,9 @@ function wireIpc() {
   });
   ipcMain.handle('bank:open-dir', async () => {
     try {
-      fs.mkdirSync(BANK_DIR, { recursive: true });
-      const err = await shell.openPath(BANK_DIR);
-      return err ? { ok: false, error: err } : { ok: true, dir: BANK_DIR };
+      const dir = ensureBankDir();
+      const err = await shell.openPath(dir);
+      return err ? { ok: false, error: err } : { ok: true, dir };
     } catch (e) {
       return { ok: false, error: e.message };
     }

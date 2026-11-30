@@ -1561,14 +1561,16 @@ function renderBankList() {
     const online = Array.isArray(bankOnlineCache)
       ? bankOnlineCache.find((b) => b.subject === meta.id)
       : null;
+    const needsUpdate = !!(online && online.needsUpdate);
+    const canDownload = !!online && (!local || needsUpdate);
     const picked = SUBJECTS.some((s) => s.id === meta.id);
     const row = document.createElement('div');
-    row.className = 'k-bank-row' + (!online ? ' is-off' : '');
+    row.className = 'k-bank-row' + (!online && !local ? ' is-off' : '');
     const check = document.createElement('input');
     check.type = 'checkbox';
     check.value = meta.id;
-    check.disabled = !online || bankBusy;
-    if (online) selectable += 1;
+    check.disabled = !canDownload || bankBusy;
+    if (canDownload) selectable += 1;
     const name = document.createElement('span');
     name.className = 'k-bank-name';
     if (picked) {
@@ -1585,10 +1587,19 @@ function renderBankList() {
       ? `已有 ${local.judge + local.choice} 题`
       : '尚未下载';
     const stateText = document.createElement('span');
-    stateText.className = 'k-bank-state' + (online ? '' : ' is-off');
-    stateText.textContent = online
-      ? `可下载 ${online.judge + online.choice} 题`
-      : '暂无题库';
+    let stateLabel = '暂无题库';
+    let active = false;
+    if (canDownload) {
+      active = true;
+      stateLabel = !local
+        ? `可下载 ${online.judge + online.choice} 题`
+        : (online.added > 0 ? `可下载 ${online.added} 题` : '可更新');
+    } else if (local) {
+      stateLabel = online ? '已是最新' : '已下载';
+      active = !!online;
+    }
+    stateText.className = 'k-bank-state' + (active ? '' : ' is-off');
+    stateText.textContent = stateLabel;
     row.appendChild(check);
     row.appendChild(name);
     row.appendChild(info);
@@ -1652,35 +1663,39 @@ async function downloadSelectedBanks() {
   $('bankDownload').textContent = '下载中…';
   renderBankList();
   let okCount = 0;
+  let addedTotal = 0;
   const failed = [];
   for (const subject of ids) {
     setBankStatus(`正在下载${(bankMetaOf(subject) || {}).name || subject}题库…`);
     try {
       const res = await bridge.bankDownload(subject);
-      if (res && res.ok) okCount += 1;
-      else failed.push(`${(bankMetaOf(subject) || {}).name || subject}：${(res && res.error) || '下载失败'}`);
+      if (res && res.ok) {
+        okCount += 1;
+        addedTotal += Number(res.added) || 0;
+      } else {
+        failed.push(`${(bankMetaOf(subject) || {}).name || subject}：${(res && res.error) || '下载失败'}`);
+      }
     } catch (e) {
       failed.push(`${(bankMetaOf(subject) || {}).name || subject}：${e.message}`);
     }
   }
+  bankBusy = false;
+  $('bankDownload').textContent = '下载所选';
   try {
     const load = await bridge.bankLoad();
     if (load && load.ok) {
       applyExternalBanks(load.banks || {});
       bankLocalDir = load.dir || bankLocalDir;
-      bankLocalCache = {};
-      Object.keys(load.banks || {}).forEach((subject) => {
-        const b = load.banks[subject];
-        bankLocalCache[subject] = { version: b.version, judge: (b.judge || []).length, choice: (b.choice || []).length };
-      });
     }
   } catch (e) { /* 下载后加载失败时保留旧题库 */ }
-  bankBusy = false;
-  $('bankDownload').textContent = '下载所选';
-  renderBankList();
-  setBankStatus(failed.length
-    ? `已下载 ${okCount} 科；失败：${failed.join('；')}`
-    : `已下载 ${okCount} 科题库，已加入知识判断与选择题。`);
+  await refreshBankModal();
+  if (failed.length) {
+    setBankStatus(`已同步 ${okCount} 科；失败：${failed.join('；')}`);
+  } else if (addedTotal > 0) {
+    setBankStatus(`已同步 ${okCount} 科题库，新增 ${addedTotal} 题。`);
+  } else {
+    setBankStatus(`已同步 ${okCount} 科题库，内容已是最新。`);
+  }
 }
 async function removeDownloadedBank(subject) {
   const meta = bankMetaOf(subject);

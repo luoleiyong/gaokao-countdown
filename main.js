@@ -269,7 +269,11 @@ const SKINS = [
   { id: 'board', name: '黑板粉笔' },
   { id: 'starry', name: '星河夜航' },
   { id: 'warm', name: '晨光纸卷' },
-  { id: 'bamboo', name: '青竹小院' }
+  { id: 'bamboo', name: '青竹小院' },
+  { id: 'tokyo', name: '极夜蓝调' },
+  { id: 'dracula', name: '德古拉紫' },
+  { id: 'nord', name: '北境霜蓝' },
+  { id: 'rose', name: '樱花夜语' }
 ];
 const SUBJECT_IDS = ['chinese', 'math', 'english', 'japanese', 'physics', 'chemistry', 'biology', 'politics', 'history', 'geography'];
 const DEFAULT_SUBJECTS = ['chinese', 'math', 'english', 'physics', 'chemistry', 'biology'];
@@ -420,6 +424,28 @@ const AI_SEARCH_RSS = 'https://cn.bing.com/search?format=rss&count=10&mkt=zh-CN&
 const AI_SEARCH_RSS_EN = 'https://cn.bing.com/search?format=rss&count=10&mkt=en-US&setlang=en&q=';
 const AI_NEWS_RSS = 'https://cn.bing.com/news/search?format=rss&mkt=zh-CN&setlang=zh-hans&q=';
 const AI_BAIDU_HOT = 'https://top.baidu.com/api/board?platform=wise&tab=realtime';
+/* 微博 / 知乎热榜走开源项目 60s API（github.com/vikiboss/60s），教育部取官网新闻列表 */
+const AI_60S_BASE = 'https://60s.viki.moe/v2';
+const AI_MOE_NEWS = 'http://www.moe.gov.cn/jyb_xwfb/s5147/';
+/* 每日热点可选的搜索源：默认保留原有几路，并加上微博、知乎热榜与教育部 */
+const NEWS_SOURCE_DEFS = [
+  { id: 'toutiao', name: '今日头条', group: '综合热榜' },
+  { id: 'baidu', name: '百度热搜', group: '综合热榜' },
+  { id: 'zhihu', name: '知乎日报', group: '综合热榜' },
+  { id: 'weibo', name: '微博热搜', group: '综合热榜' },
+  { id: 'zhihuHot', name: '知乎热榜', group: '综合热榜' },
+  { id: 'bilibili', name: 'B站热榜', group: '综合热榜' },
+  { id: 'people', name: '人民网', group: '权威媒体' },
+  { id: 'xinhua', name: '新华网', group: '权威媒体' },
+  { id: 'chinanews', name: '中新网', group: '权威媒体' },
+  { id: 'moe', name: '教育部', group: '教育政策' },
+  { id: 'ithome', name: 'IT之家', group: '科技媒体' },
+  { id: 'solidot', name: 'Solidot', group: '科技媒体' },
+  { id: 'qbitai', name: '量子位', group: '科技媒体' },
+  { id: 'sspai', name: '少数派', group: '生活文化' },
+  { id: 'bing', name: 'Bing 资讯', group: '搜索' }
+];
+const NEWS_SOURCE_DEFAULT = ['toutiao', 'baidu', 'zhihu', 'weibo', 'zhihuHot', 'people', 'xinhua', 'chinanews', 'moe', 'bing'];
 /* 联网多源：今日头条热榜 / 知乎日报 / 权威 RSS（人民网、新华网、中新网）/ 科技媒体（IT之家、Solidot） */
 const AI_TOUTIAO_HOT = 'https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc';
 const AI_ZHIHU_LATEST = 'https://news-at.zhihu.com/api/4/news/latest';
@@ -487,9 +513,20 @@ const STORE_DEFAULTS = {
   aiNewsCache: null,
   /* 热点抓取规则的版本号：规则升级后旧缓存自动作废，避免继续引用旧闻 */
   aiNewsVer: 0,
-  /* 每日热点自动化：默认每天 08:00 抓一次，主界面卡片显示前 4 条 */
+  /* 每日热点自动化：默认每天 08:00 搜索一次，主界面卡片显示前 4 条 */
   newsAutoEnabled: true,
+  newsAutoName: '每日热点搜索',
   newsAutoTime: '08:00',
+  /* 搜索时段结束时间与间隔（小时，0 表示每天一次） */
+  newsAutoEnd: '22:00',
+  newsAutoEvery: 0,
+  /* AI 按这段要求补充检索并写趋势点评 */
+  newsAutoPrompt: '',
+  /* 选中的搜索源 id，空数组按默认识别 */
+  newsAutoSourceIds: [],
+  /* 高级设置：按搜索要求排序热点 / 搜索后生成趋势点评 */
+  newsAutoSort: true,
+  newsAutoTrendOn: true,
   newsAutoDate: '',
   newsAutoItems: [],
   newsAutoSources: [],
@@ -1295,7 +1332,14 @@ function loadStore() {
     merged.aiNewsVer = Number(data.aiNewsVer) || 0;
     // 每日热点自动化：字段缺失时按默认开启、08:00 处理，旧数据升级后直接可用
     merged.newsAutoEnabled = data.newsAutoEnabled !== false;
+    merged.newsAutoName = normalizeNewsName(data.newsAutoName);
     merged.newsAutoTime = normalizeNewsTime(data.newsAutoTime);
+    merged.newsAutoEnd = normalizeNewsEnd(data.newsAutoEnd);
+    merged.newsAutoEvery = normalizeNewsEvery(data.newsAutoEvery);
+    merged.newsAutoPrompt = normalizeNewsPrompt(data.newsAutoPrompt);
+    merged.newsAutoSourceIds = normalizeNewsSourceIds(data.newsAutoSourceIds);
+    merged.newsAutoSort = data.newsAutoSort !== false;
+    merged.newsAutoTrendOn = data.newsAutoTrendOn !== false;
     merged.newsAutoDate = typeof data.newsAutoDate === 'string' ? data.newsAutoDate.slice(0, 10) : '';
     merged.newsAutoItems = normalizeNewsItems(data.newsAutoItems);
     merged.newsAutoSources = Array.isArray(data.newsAutoSources)
@@ -3636,6 +3680,31 @@ function normalizeNewsTime(v) {
   const s = String(v == null ? '' : v).trim();
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(s) ? s : '08:00';
 }
+/* 搜索时段结束时间：非法值回落 22:00 */
+function normalizeNewsEnd(v) {
+  const s = String(v == null ? '' : v).trim();
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(s) ? s : '22:00';
+}
+/* 搜索间隔只接受 0（每天一次）/ 2 / 4 / 6 / 8 小时 */
+function normalizeNewsEvery(v) {
+  const n = Math.round(Number(v));
+  return [0, 2, 4, 6, 8].includes(n) ? n : 0;
+}
+/* AI 搜索要求：压成一行并限长，避免脏数据进 store */
+function normalizeNewsPrompt(v) {
+  return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+/* 任务名称：留空时回到默认名 */
+function normalizeNewsName(v) {
+  const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, 20);
+  return s || '每日热点搜索';
+}
+/* 搜索源：只保留已支持的 id；空列表回落默认源 */
+function normalizeNewsSourceIds(v) {
+  const ids = Array.isArray(v) ? v.filter((id) => NEWS_SOURCE_DEFS.some((d) => d.id === id)) : [];
+  const uniq = Array.from(new Set(ids));
+  return uniq.length ? uniq : NEWS_SOURCE_DEFAULT.slice();
+}
 
 /* 卡片只认这几条字段，顺手去重、截断，避免把大对象塞进 store */
 function normalizeNewsItems(input) {
@@ -3673,16 +3742,32 @@ function newsScoreOf(it, sourceRank, index) {
 
 /* 多路公开源并行抓一次，按重要度排序；全部失败时退回新浪滚动 */
 async function newsFetchItems() {
-  const jobs = [
-    { name: '今日头条', rank: 2, p: aiToutiaoHotItems(10, 9000) },
-    { name: '百度热搜', rank: 2, p: aiBaiduHotItems(10, 9000) },
-    { name: '知乎日报', rank: 1, p: aiZhihuDailyItems(5, 9000) },
-    { name: '人民网', rank: 3, p: aiRssSourceItems(AI_RSS_FEEDS[0], 6, 9000) },
-    { name: '新华网', rank: 3, p: aiRssSourceItems(AI_RSS_FEEDS[1], 6, 9000) },
-    { name: '中新网', rank: 3, p: aiRssSourceItems(AI_RSS_FEEDS[2], 6, 9000) },
-    { name: 'Bing 资讯', rank: 2, p: aiBingNewsItems('国内外 重大新闻', 8, 9000) },
-    { name: 'Bing 资讯', rank: 2, p: aiBingNewsItems('国际 要闻', 6, 9000) }
-  ];
+  const ids = new Set(normalizeNewsSourceIds(store.newsAutoSourceIds));
+  const jobs = [];
+  const add = (name, rank, p) => jobs.push({ name, rank, p });
+  if (ids.has('toutiao')) add('今日头条', 2, aiToutiaoHotItems(10, 9000));
+  if (ids.has('baidu')) add('百度热搜', 2, aiBaiduHotItems(10, 9000));
+  if (ids.has('zhihu')) add('知乎日报', 1, aiZhihuDailyItems(5, 9000));
+  if (ids.has('weibo')) add('微博热搜', 2, aiWeiboHotItems(10, 9000));
+  if (ids.has('zhihuHot')) add('知乎热榜', 2, aiZhihuHotItems(8, 9000));
+  if (ids.has('bilibili')) add('B站热榜', 1, aiBilibiliHotItems(8, 9000));
+  if (ids.has('people')) add('人民网', 3, aiRssSourceItems(AI_RSS_FEEDS[0], 6, 9000));
+  if (ids.has('xinhua')) add('新华网', 3, aiRssSourceItems(AI_RSS_FEEDS[1], 6, 9000));
+  if (ids.has('chinanews')) add('中新网', 3, aiRssSourceItems(AI_RSS_FEEDS[2], 6, 9000));
+  if (ids.has('moe')) add('教育部', 3, aiMoeItems(8, 9000));
+  if (ids.has('ithome')) add('IT之家', 2, aiRssSourceItems(AI_RSS_FEEDS[3], 5, 9000));
+  if (ids.has('solidot')) add('Solidot', 2, aiRssSourceItems(AI_RSS_FEEDS[4], 5, 9000));
+  if (ids.has('qbitai')) add('量子位', 2, aiRssSourceItems(AI_RSS_FEEDS[7], 5, 9000));
+  if (ids.has('sspai')) add('少数派', 1, aiRssSourceItems(AI_RSS_FEEDS[8], 5, 9000));
+  if (ids.has('bing')) {
+    add('Bing 资讯', 2, aiBingNewsItems('国内外 重大新闻', 8, 9000));
+    add('Bing 资讯', 2, aiBingNewsItems('国际 要闻', 6, 9000));
+  }
+  /* 用户写了搜索要求时，把要求本身作为检索词再搜一路，让 AI 按需取热点 */
+  const newsPrompt = normalizeNewsPrompt(store.newsAutoPrompt);
+  if (newsPrompt) {
+    add('Bing 资讯', 3, aiBingNewsItems(newsPrompt.slice(0, 60), 8, 9000));
+  }
   const settled = await Promise.allSettled(jobs.map((j) => j.p));
   const candidates = [];
   const sources = [];
@@ -3749,11 +3834,17 @@ async function newsTrendOf(items) {
   const list = Array.isArray(items) ? items : [];
   if (!list.length) return '';
   const titles = list.map((it, i) => `${i + 1}. ${it.title}（${it.source || '公开热榜'}）`).join('\n');
+  const prompt = normalizeNewsPrompt(store.newsAutoPrompt);
   if (store.aiEnabled !== false && aiConfigReady(store).ok) {
     try {
       const res = await aiChat([
         { role: 'system', content: '你是新闻编辑，用简体中文写「今日趋势点评」。只输出 2-3 句连贯的话，不分点、不加标题、不用「综上所述」，不编造事实。' },
-        { role: 'user', content: '下面是今天的新闻热点：\n' + titles + '\n\n请概括今天舆论共同关注的方向、可能的成因，以及对高中生备考的启示，控制在 90 字内。' }
+        {
+          role: 'user',
+          content: '下面是今天的新闻热点：\n' + titles + '\n\n' +
+            (prompt ? `我的搜索要求：${prompt}\n请围绕该要求说明今天有哪些相关热点；没有相关内容时直接说明，不要硬凑。\n` : '') +
+            '请概括今天舆论共同关注的方向、可能的成因，以及对高中生备考的启示，控制在 90 字内。'
+        }
       ], { maxTokens: 260, temperature: 0.5, timeout: 45000, tries: 1 });
       const text = String(res.content || '').replace(/\s+/g, ' ').trim();
       if (text) return text.slice(0, 300);
@@ -3780,12 +3871,20 @@ function newsCacheDirty() {
   return newsVisibleItems().length !== all.length;
 }
 
-/* 卡片要的摘要：启用状态、抓取时间、条目与失败原因 */
+/* 卡片要的摘要：启用状态、任务名、搜索时间 / 时段 / 间隔 / 要求、条目与失败原因 */
 function newsBrief() {
   const items = newsVisibleItems();
   return {
     enabled: store.newsAutoEnabled !== false,
+    name: normalizeNewsName(store.newsAutoName),
     time: normalizeNewsTime(store.newsAutoTime),
+    end: normalizeNewsEnd(store.newsAutoEnd),
+    every: normalizeNewsEvery(store.newsAutoEvery),
+    prompt: normalizeNewsPrompt(store.newsAutoPrompt),
+    sort: store.newsAutoSort !== false,
+    trendOn: store.newsAutoTrendOn !== false,
+    sourceIds: normalizeNewsSourceIds(store.newsAutoSourceIds),
+    sourceOptions: NEWS_SOURCE_DEFS.map((d) => ({ id: d.id, name: d.name, group: d.group })),
     date: store.newsAutoDate || '',
     today: dateKey(),
     items: items.slice(0, 12),
@@ -3805,57 +3904,121 @@ function newsBroadcast() {
   });
 }
 
-/* 抓一次写进 store；force=true 表示用户手动刷新，忽略「今天已经抓过」 */
-async function newsRefresh(force) {
-  const today = dateKey();
-  if (!force && store.newsAutoDate === today && newsVisibleItems().length) {
-    return newsBrief();
+/* 按用户的搜索要求让模型重排候选：相关的放前面，其余保留，避免卡片被清空 */
+async function newsPickByPrompt(items) {
+  const list = Array.isArray(items) ? items.slice() : [];
+  if (store.newsAutoSort === false) return list;
+  const prompt = normalizeNewsPrompt(store.newsAutoPrompt);
+  if (!prompt || list.length < 2) return list;
+  if (store.aiEnabled === false || !aiConfigReady(store).ok) return list;
+  try {
+    const titles = list.map((it, i) => `${i + 1}. ${it.title}`).join('\n');
+    const res = await aiChat([
+      {
+        role: 'system',
+        content: '你是新闻筛选助手。只输出 JSON 数组，不要解释、不要代码块；数组元素是候选新闻编号，按与用户要求的相关度从高到低排列，最多 8 个。没有相关内容时输出 []。'
+      },
+      {
+        role: 'user',
+        content: `我的搜索要求：${prompt}\n\n候选新闻：\n${titles}\n\n请按相关度排序，只输出编号 JSON 数组。`
+      }
+    ], { maxTokens: 100, temperature: 0.2, timeout: 20000, tries: 1 });
+    const text = String(res.content || '');
+    const m = text.match(/\[[\s\S]*?\]/);
+    if (!m) return list;
+    let order = [];
+    try { order = JSON.parse(m[0]); } catch { return list; }
+    if (!Array.isArray(order)) return list;
+    const picked = [];
+    const seen = new Set();
+    order.forEach((n) => {
+      const idx = Number(n) - 1;
+      if (!Number.isInteger(idx) || idx < 0 || idx >= list.length || seen.has(idx)) return;
+      seen.add(idx);
+      picked.push(list[idx]);
+    });
+    if (!picked.length) return list;
+    list.forEach((it, i) => { if (!seen.has(i)) picked.push(it); });
+    return picked.slice(0, 12);
+  } catch (e) {
+    appendLog('NEWS_PICK_FAIL', { error: String((e && e.message) || e).slice(0, 100) });
+    return list;
   }
-  const out = await newsFetchItems();
-  if (out.items.length) {
-    store.newsAutoDate = today;
-    store.newsAutoItems = out.items;
-    store.newsAutoSources = out.sources;
-    store.newsAutoTrend = '';
-    store.newsAutoError = '';
+}
+
+/* 搜索一次写进 store；force=true 表示手动刷新或到点自动搜索，忽略「今天已经搜过」 */
+let newsFetching = false;
+async function newsRefresh(force) {
+  if (newsFetching) return newsBrief();
+  newsFetching = true;
+  try {
+    const today = dateKey();
+    if (!force && store.newsAutoDate === today && newsVisibleItems().length) {
+      return newsBrief();
+    }
+    const out = await newsFetchItems();
+    if (out.items.length) {
+      /* 写了搜索要求时，先让模型按相关度重排，再写入缓存 */
+      const picked = await newsPickByPrompt(out.items);
+      store.newsAutoDate = today;
+      store.newsAutoItems = picked;
+      store.newsAutoSources = out.sources;
+      store.newsAutoTrend = '';
+      store.newsAutoError = '';
+      store.newsAutoAt = Date.now();
+      saveStore();
+      appendLog('NEWS_AUTO', {
+        force: !!force, date: store.newsAutoDate, count: picked.length,
+        prompt: normalizeNewsPrompt(store.newsAutoPrompt), ok: true, error: ''
+      });
+      newsBroadcast();
+      /* 趋势点评需要模型，放到后台算；算完再广播一次，不拖慢卡片首屏 */
+      if (store.newsAutoTrendOn !== false) {
+        newsTrendOf(picked).then((text) => {
+          if (!text) return;
+          if (store.newsAutoDate !== today) return;
+          store.newsAutoTrend = text;
+          saveStore();
+          newsBroadcast();
+        }).catch(() => { /* 点评失败不影响条目 */ });
+      }
+      return newsBrief();
+    }
+    store.newsAutoError = out.error || '暂未获取到今日热点';
     store.newsAutoAt = Date.now();
     saveStore();
     appendLog('NEWS_AUTO', {
-      force: !!force, date: store.newsAutoDate, count: out.items.length,
-      ok: true, error: ''
+      force: !!force, date: store.newsAutoDate, count: 0,
+      ok: false, error: store.newsAutoError
     });
     newsBroadcast();
-    /* 趋势点评需要模型，放到后台算；算完再广播一次，不拖慢卡片首屏 */
-    newsTrendOf(out.items).then((text) => {
-      if (!text) return;
-      if (store.newsAutoDate !== today) return;
-      store.newsAutoTrend = text;
-      saveStore();
-      newsBroadcast();
-    }).catch(() => { /* 点评失败不影响条目 */ });
     return newsBrief();
+  } finally {
+    newsFetching = false;
   }
-  store.newsAutoError = out.error || '暂未获取到今日热点';
-  store.newsAutoAt = Date.now();
-  saveStore();
-  appendLog('NEWS_AUTO', {
-    force: !!force, date: store.newsAutoDate, count: 0,
-    ok: false, error: store.newsAutoError
-  });
-  newsBroadcast();
-  return newsBrief();
 }
 
-/* 每 60 秒看一次表：到点且今天还没抓过就抓；晚开机当天的补抓也靠它 */
+/* 每 60 秒看一次表：到点搜索；开启间隔后，在时段内按间隔重复搜索；晚开机当天的补搜也靠它 */
 let newsTimer = null;
 function newsTick() {
   if (store.newsAutoEnabled === false) return;
   const today = dateKey();
-  if (store.newsAutoDate === today) return;
   const now = new Date();
   const hhmm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
-  if (hhmm < normalizeNewsTime(store.newsAutoTime)) return;
-  newsRefresh(true).catch(() => { /* 失败原因已写进 store，卡片上会显示 */ });
+  const start = normalizeNewsTime(store.newsAutoTime);
+  const every = normalizeNewsEvery(store.newsAutoEvery);
+  /* 今天还没搜过：过了开始时间就补一次 */
+  if (store.newsAutoDate !== today) {
+    if (hhmm >= start) newsRefresh(true).catch(() => { /* 失败原因已写进 store，卡片上会显示 */ });
+    return;
+  }
+  if (every <= 0) return;
+  const end = normalizeNewsEnd(store.newsAutoEnd);
+  if (end > start && hhmm > end) return;
+  const last = Number(store.newsAutoAt) || 0;
+  if (last && Date.now() - last >= every * 3600 * 1000) {
+    newsRefresh(true).catch(() => { /* 失败原因已写进 store，卡片上会显示 */ });
+  }
 }
 
 function startNewsScheduler() {
@@ -3910,7 +4073,7 @@ function aiParseNewsDate(v) {
 
 /* 每日热点只收近 3 天的条目；热榜本身是实时榜，不走日期判断 */
 const NEWS_FRESH_DAYS = 3;
-const NEWS_HOT_SOURCES = /^(今日头条|百度热搜|知乎日报|新浪滚动)$/;
+const NEWS_HOT_SOURCES = /^(今日头条|百度热搜|知乎日报|新浪滚动|微博热搜|知乎热榜|B站热榜)$/;
 function aiNewsDateAge(v) {
   const s = String(v || '').trim();
   if (/今天|今日|刚刚|实时/.test(s)) return 0;
@@ -4022,6 +4185,74 @@ async function aiBaiduHotItems(limit, timeout) {
     snippet: aiStripTags((x && x.desc) || '').slice(0, 160),
     src: '百度热搜'
   })).filter((x) => x.title);
+}
+
+/* 微博热搜：60s 开源 API，data[].title / hot_value / link */
+async function aiWeiboHotItems(limit, timeout) {
+  const raw = await fetchText(AI_60S_BASE + '/weibo', timeout || 9000, { Accept: 'application/json' });
+  const j = JSON.parse(raw);
+  const arr = Array.isArray(j.data) ? j.data : [];
+  return arr.slice(0, limit || 10).map((x) => ({
+    title: aiStripTags(x.title || '').slice(0, 120),
+    url: String(x.link || x.url || '').slice(0, 400),
+    date: '',
+    snippet: x.hot_value ? '热度 ' + Number(x.hot_value).toLocaleString('zh-CN') : '',
+    src: '微博热搜'
+  })).filter((x) => x.title);
+}
+
+/* 知乎热榜：60s 开源 API，data[].title / detail / created / link */
+async function aiZhihuHotItems(limit, timeout) {
+  const raw = await fetchText(AI_60S_BASE + '/zhihu', timeout || 9000, { Accept: 'application/json' });
+  const j = JSON.parse(raw);
+  const arr = Array.isArray(j.data) ? j.data : [];
+  return arr.slice(0, limit || 8).map((x) => ({
+    title: aiStripTags(x.title || '').slice(0, 120),
+    url: String(x.link || x.url || '').slice(0, 400),
+    date: String(x.created || '').slice(0, 10),
+    snippet: aiStripTags(x.detail || '').slice(0, 160),
+    src: '知乎热榜'
+  })).filter((x) => x.title);
+}
+
+/* B 站热榜：官方公开 JSON，data.list[].title / bvid / pubdate */
+async function aiBilibiliHotItems(limit, timeout) {
+  const raw = await fetchText('https://api.bilibili.com/x/web-interface/ranking/v2?rid=0&type=all', timeout || 9000, { Accept: 'application/json' });
+  const j = JSON.parse(raw);
+  const arr = Array.isArray((j.data || {}).list) ? j.data.list : [];
+  return arr.slice(0, limit || 8).map((x) => ({
+    title: aiStripTags(x.title || '').slice(0, 120),
+    url: x.bvid ? 'https://www.bilibili.com/video/' + x.bvid : '',
+    date: x.pubdate ? new Date(x.pubdate * 1000).toISOString().slice(0, 10) : '',
+    snippet: x.owner && x.owner.name ? 'UP主：' + x.owner.name : '',
+    src: 'B站热榜'
+  })).filter((x) => x.title);
+}
+
+/* 教育部新闻列表：官网 HTML，取 li 里的标题、日期与相对链接 */
+async function aiMoeItems(limit, timeout) {
+  const html = await fetchText(AI_MOE_NEWS, timeout || 9000, { Accept: 'text/html,*/*' });
+  const out = [];
+  const blocks = String(html).match(/<li[^>]*>[\s\S]*?<\/li>/g) || [];
+  blocks.forEach((block) => {
+    const dm = block.match(/(20\d\d-\d\d-\d\d)/);
+    if (!dm) return;
+    const am = block.match(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+    if (!am) return;
+    const title = aiStripTags(am[2]).replace(/\s+/g, ' ').trim();
+    if (!title || title.length < 6) return;
+    let url = am[1];
+    if (/^\.\//.test(url)) url = AI_MOE_NEWS + url.slice(2);
+    else if (/^\//.test(url)) url = 'http://www.moe.gov.cn' + url;
+    out.push({
+      title: title.slice(0, 120),
+      url: /^https?:\/\//i.test(url) ? url.slice(0, 400) : '',
+      date: dm[1],
+      snippet: '',
+      src: '教育部'
+    });
+  });
+  return out.slice(0, limit || 8);
 }
 
 /* Bing RSS：给具体问题找网页标题与链接；中文查询走 zh-CN，英文查询走 en-US */
@@ -6325,7 +6556,7 @@ function wireIpc() {
     }
   });
 
-  /* 每日热点卡片：读取缓存 / 手动刷新 / 改时间与开关 */
+  /* 每日热点卡片：读取缓存 / 手动刷新 / 改搜索时间、时段、间隔与 AI 搜索要求 */
   ipcMain.handle('news:brief', () => ({ ok: true, ...newsBrief() }));
   ipcMain.handle('news:refresh', async () => {
     try {
@@ -6338,10 +6569,35 @@ function wireIpc() {
   ipcMain.handle('news:config', (_e, patch) => {
     const p = patch && typeof patch === 'object' ? patch : {};
     if (typeof p.enabled === 'boolean') store.newsAutoEnabled = p.enabled;
+    if (typeof p.name === 'string') store.newsAutoName = normalizeNewsName(p.name);
     if (typeof p.time === 'string') store.newsAutoTime = normalizeNewsTime(p.time);
+    if (typeof p.end === 'string') store.newsAutoEnd = normalizeNewsEnd(p.end);
+    if (p.every != null) store.newsAutoEvery = normalizeNewsEvery(p.every);
+    if (typeof p.prompt === 'string') store.newsAutoPrompt = normalizeNewsPrompt(p.prompt);
+    if (Array.isArray(p.sourceIds)) store.newsAutoSourceIds = normalizeNewsSourceIds(p.sourceIds);
+    if (typeof p.sort === 'boolean') store.newsAutoSort = p.sort;
+    if (typeof p.trend === 'boolean') {
+      store.newsAutoTrendOn = p.trend;
+      if (!p.trend) store.newsAutoTrend = '';
+    }
     saveStore();
-    appendLog('NEWS_CONFIG', { enabled: store.newsAutoEnabled !== false, time: store.newsAutoTime });
-    return { ok: true, enabled: store.newsAutoEnabled !== false, time: store.newsAutoTime };
+    appendLog('NEWS_CONFIG', {
+      enabled: store.newsAutoEnabled !== false, name: store.newsAutoName,
+      time: store.newsAutoTime, end: store.newsAutoEnd, every: store.newsAutoEvery,
+      prompt: store.newsAutoPrompt, sort: store.newsAutoSort !== false, trend: store.newsAutoTrendOn !== false
+    });
+    return {
+      ok: true,
+      enabled: store.newsAutoEnabled !== false,
+      name: store.newsAutoName,
+      time: store.newsAutoTime,
+      end: store.newsAutoEnd,
+      every: store.newsAutoEvery,
+      prompt: store.newsAutoPrompt,
+      sourceIds: normalizeNewsSourceIds(store.newsAutoSourceIds),
+      sort: store.newsAutoSort !== false,
+      trendOn: store.newsAutoTrendOn !== false
+    };
   });
 
   /* AI 对话框主入口：知识点 / 每日热点 / 自定义提问，均带审核自查 */

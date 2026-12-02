@@ -274,6 +274,20 @@
   </div>
 </div>
 
+<!-- ======================= 主题化确认 ======================= -->
+<div class="modal" id="kConfirm" hidden>
+  <div class="modal__backdrop" data-kconfirm="cancel"></div>
+  <div class="modal__box k-confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="kConfirmTitle" aria-describedby="kConfirmMsg">
+    <div class="k-confirm__seal" aria-hidden="true">知</div>
+    <h3 class="k-confirm__title" id="kConfirmTitle">知识百宝箱</h3>
+    <p class="k-confirm__msg" id="kConfirmMsg"></p>
+    <div class="k-confirm__acts">
+      <button class="btn-ghost" id="kConfirmCancel" type="button">取消</button>
+      <button class="btn-primary" id="kConfirmOk" type="button">确定</button>
+    </div>
+  </div>
+</div>
+
 <!-- ======================= AI 对话框 ======================= -->
 <div class="modal" id="aiModal" hidden>
   <div class="modal__backdrop" data-ai-close></div>

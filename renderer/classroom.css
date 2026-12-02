@@ -1,12 +1,17 @@
 /* ==========================================================
    课堂助手 · 随机点名 / 课程表
-   沿用主程序的四套皮肤变量（styles.css）
+   沿用主程序的八套皮肤变量（styles.css）
    ========================================================== */
 
 /* 强调色跟随主题色相：课堂助手内覆盖 --gold，主界面保持原配色 */
 body[data-skin="board"]  { --gold: #e9dcbb; --gold-soft: rgba(233, 220, 187, .16); --gold-deep: #c2b48c; }
 body[data-skin="starry"] { --gold: #bcc2ff; --gold-soft: rgba(188, 194, 255, .16); --gold-deep: #8f96e0; }
 body[data-skin="warm"]   { --gold: #a06f24; --gold-soft: rgba(160, 111, 36, .16); --gold-deep: #7c5518; }
+/* 扩展皮肤：课堂助手内跟随各自的主题色相 */
+body[data-skin="tokyo"]   { --gold: #7aa2f7; --gold-soft: rgba(122, 162, 247, .16); --gold-deep: #5a7fd0; }
+body[data-skin="dracula"] { --gold: #bd93f9; --gold-soft: rgba(189, 147, 249, .16); --gold-deep: #9272c9; }
+body[data-skin="nord"]    { --gold: #88c0d0; --gold-soft: rgba(136, 192, 208, .16); --gold-deep: #649aac; }
+body[data-skin="rose"]    { --gold: #ebbcba; --gold-soft: rgba(235, 188, 186, .16); --gold-deep: #b58f8d; }
 
 html, body { width: 100%; height: 100%; overflow: hidden; }
 body { background: transparent; }

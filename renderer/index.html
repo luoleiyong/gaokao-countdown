@@ -94,12 +94,12 @@
         <section class="news-card" id="newsCard" hidden role="button" tabindex="0" title="点击查看全部热点与自动化任务">
           <div class="news-card__head">
             <span class="news-card__title">每日热点</span>
-            <span class="news-card__meta" id="newsCardMeta">每天 08:00 自动更新</span>
-            <button class="news-card__act" id="btnNewsRefresh" title="立即抓取今日热点">刷新</button>
+            <span class="news-card__meta" id="newsCardMeta">每天 08:00 自动搜索</span>
+            <button class="news-card__act" id="btnNewsRefresh" title="立即搜索今日热点">刷新</button>
           </div>
           <div class="news-card__list" id="newsList"></div>
           <div class="news-card__foot">
-            <span id="newsCardFoot">每天到点自动抓取，卡片显示前 4 条</span>
+            <span id="newsCardFoot">每天到点自动搜索，卡片显示前 4 条</span>
             <button class="news-card__more" id="btnNewsMore" type="button" aria-expanded="false">展开全部</button>
           </div>
         </section>
@@ -326,7 +326,7 @@
       <div class="news-box__head">
         <div class="news-box__title">
           <span class="news-box__name" id="newsBoxTitle">每日热点</span>
-          <span class="news-box__meta" id="newsBoxMeta">每天 08:00 自动更新</span>
+          <span class="news-box__meta" id="newsBoxMeta">每天 08:00 自动搜索</span>
         </div>
         <div class="news-box__acts">
           <button class="btn-ghost btn-small" id="btnNewsRefreshDetail">立即更新</button>
@@ -339,20 +339,81 @@
         <p class="news-box__empty" id="newsBoxEmpty" hidden></p>
       </div>
       <div class="news-box__auto">
-        <div class="news-box__auto-head">自动化任务</div>
-        <div class="update-pref">
-          <div>
-            <b>每天自动抓取</b>
-            <span>到点抓公开热榜与国内外要闻，卡片展示前 4 条</span>
+        <div class="news-box__auto-head">
+          <span>自动化搜索任务</span>
+          <button class="news-auto-edit" id="btnNewsAutoEdit" type="button">编辑任务</button>
+        </div>
+        <div class="news-auto-summary">
+          <div class="news-auto-summary__main">
+            <b id="newsAutoName">每日热点搜索</b>
+            <span id="newsAutoStatus">每天 08:00 搜索一次</span>
+            <span class="news-auto-summary__prompt" id="newsAutoSourcesPreview">搜索源：默认</span>
+            <span class="news-auto-summary__prompt" id="newsAutoPromptPreview">未填写搜索要求，按重要度排序</span>
           </div>
           <button class="switch" id="switchNewsAuto" aria-pressed="true"><i></i></button>
         </div>
-        <div class="news-box__auto-row">
-          <label class="setting__label" for="inputNewsTime">抓取时间</label>
-          <input type="time" id="inputNewsTime" class="input" value="08:00" />
+        <p class="hint">当天更晚打开软件会自动补搜；关闭自动搜索后，仍保留上次的内容。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= 自动化搜索任务 ======================= -->
+  <div class="modal modal--top" id="newsAutoModal" hidden>
+    <div class="modal__backdrop" data-newsauto-close></div>
+    <div class="modal__box news-auto-box" role="dialog" aria-modal="true" aria-labelledby="newsAutoTitle">
+      <div class="news-auto-box__head">
+        <div>
+          <h3 class="news-auto-box__title" id="newsAutoTitle">自动化搜索任务</h3>
+          <p class="news-auto-box__sub">每天按设定时段搜索热点，可让 AI 按你的要求筛选</p>
         </div>
-        <p class="hint" id="newsAutoStatus">每天 08:00</p>
-        <p class="hint">当天更晚打开软件会自动补抓；关闭自动抓取后，仍保留上次的内容。</p>
+        <button class="win-btn" id="btnNewsAutoClose" type="button" title="关闭">×</button>
+      </div>
+      <div class="news-auto-box__body">
+        <div class="news-auto-templates">
+          <span class="news-auto-templates__label">从模板创建</span>
+          <div class="news-template-chips" id="newsAutoTemplates"></div>
+        </div>
+        <label class="news-auto-field">
+          <span class="news-auto-field__label">任务名称</span>
+          <input class="input" id="newsAutoNameInput" maxlength="20" placeholder="每日热点搜索" />
+        </label>
+        <div class="news-auto-field">
+          <span class="news-auto-field__label">触发时间</span>
+          <div class="news-auto-inline">
+            <span class="news-auto-prefix">每天</span>
+            <input class="input" type="time" id="newsAutoStartInput" />
+            <span class="news-auto-prefix">至</span>
+            <input class="input" type="time" id="newsAutoEndInput" />
+          </div>
+        </div>
+        <label class="news-auto-field">
+          <span class="news-auto-field__label">搜索间隔</span>
+          <select class="input" id="newsAutoEveryInput">
+            <option value="0">每天一次</option>
+            <option value="2">每 2 小时</option>
+            <option value="4">每 4 小时</option>
+            <option value="6">每 6 小时</option>
+            <option value="8">每 8 小时</option>
+          </select>
+        </label>
+        <div class="news-auto-field news-auto-field--col">
+          <span class="news-auto-field__label">搜索源</span>
+          <div class="news-source-grid" id="newsAutoSources"></div>
+          <p class="news-source-note">微博 / 知乎热榜来自开源项目 60s API，教育部取官网新闻列表；其余为公开热榜与 RSS。</p>
+        </div>
+        <label class="news-auto-field news-auto-field--col">
+          <span class="news-auto-field__label">你希望 AI 搜索什么？</span>
+          <textarea class="input news-auto-textarea" id="newsAutoPromptInput" maxlength="200" rows="3" placeholder="如：只关注高考政策与科技新闻，优先教育部与主流媒体发布"></textarea>
+        </label>
+        <div class="news-auto-advanced">
+          <div class="news-auto-advanced__title">高级设置</div>
+          <label class="news-auto-check"><input type="checkbox" id="newsAutoSortInput" checked /> 按搜索要求排序热点</label>
+          <label class="news-auto-check"><input type="checkbox" id="newsAutoTrendInput" checked /> 搜索后生成趋势点评</label>
+        </div>
+      </div>
+      <div class="news-auto-box__foot">
+        <button class="btn-ghost" id="btnNewsAutoCancel" type="button">取消</button>
+        <button class="btn-primary" id="btnNewsAutoSave" type="button">保存</button>
       </div>
     </div>
   </div>

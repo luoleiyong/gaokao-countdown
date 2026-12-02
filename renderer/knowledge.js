@@ -18,6 +18,62 @@ const SUBJECT_META = [
 
 let SUBJECTS = SUBJECT_META.slice();
 
+/* ---------------- 主题化确认框 ---------------- */
+/* 替代 window.confirm：跟随皮肤变量的玻璃卡片，返回 Promise<boolean> */
+let kConfirmResolve = null;
+function kConfirm(message, opts) {
+  const modal = $('kConfirm');
+  if (!modal) return Promise.resolve(window.confirm(message));
+  const o = opts || {};
+  if (kConfirmResolve) {
+    const prev = kConfirmResolve;
+    kConfirmResolve = null;
+    prev(false);
+  }
+  const title = $('kConfirmTitle');
+  const msg = $('kConfirmMsg');
+  const ok = $('kConfirmOk');
+  const cancel = $('kConfirmCancel');
+  if (title) title.textContent = o.title || '知识百宝箱';
+  if (msg) msg.textContent = message;
+  if (ok) {
+    ok.textContent = o.okText || '确定';
+    ok.className = o.danger ? 'btn-danger' : 'btn-primary';
+  }
+  if (cancel) cancel.textContent = o.cancelText || '取消';
+  modal.hidden = false;
+  if (ok) ok.focus();
+  return new Promise((resolve) => { kConfirmResolve = resolve; });
+}
+function closeKConfirm(ok) {
+  const modal = $('kConfirm');
+  if (!modal || modal.hidden) return;
+  modal.hidden = true;
+  const fn = kConfirmResolve;
+  kConfirmResolve = null;
+  if (fn) fn(!!ok);
+}
+function bindKConfirm() {
+  const modal = $('kConfirm');
+  if (!modal) return;
+  $('kConfirmOk').addEventListener('click', () => closeKConfirm(true));
+  $('kConfirmCancel').addEventListener('click', () => closeKConfirm(false));
+  const back = modal.querySelector('[data-kconfirm="cancel"]');
+  if (back) back.addEventListener('click', () => closeKConfirm(false));
+  /* 弹窗内自己处理 Esc / Enter，不再冒泡到页面的关闭逻辑 */
+  modal.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeKConfirm(false);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeKConfirm(document.activeElement !== $('kConfirmCancel'));
+    }
+  });
+}
+
 /* 合并正题库与公式/易错/技巧补充题库 */
 const DATA = Object.assign({}, window.KNOWLEDGE || {});
 const EXTRA = window.KNOWLEDGE_EXTRA || {};
@@ -446,7 +502,7 @@ function pool() {
 
 /* ---------------- 初始化 ---------------- */
 function applySkin(id) {
-  const valid = ['board', 'starry', 'warm', 'bamboo'];
+  const valid = ['board', 'starry', 'warm', 'bamboo', 'tokyo', 'dracula', 'nord', 'rose'];
   document.body.setAttribute('data-skin', valid.includes(id) ? id : 'board');
 }
 
@@ -499,9 +555,16 @@ async function init() {
   $('kDraw10').addEventListener('click', () => beginDraw(true));
   $('kBack').addEventListener('click', () => bridge.closeKnowledge());
   bindAi();
+  bindKConfirm();
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      const confirmModal = $('kConfirm');
+      if (confirmModal && !confirmModal.hidden) {
+        e.preventDefault();
+        closeKConfirm(false);
+        return;
+      }
       const bankModal = $('bankModal');
       if (bankModal && !bankModal.hidden) {
         e.preventDefault();
@@ -731,10 +794,10 @@ function renderDrawer(subject) {
   drawer.appendChild(listBox);
 }
 
-function resetSubject(subject) {
+async function resetSubject(subject) {
   const meta = SUBJECTS.find((s) => s.id === subject);
   const label = meta ? meta.name : subject;
-  if (!window.confirm(`重置${label}的抽取记录？之后可以重新抽到这些知识点。`)) return;
+  if (!(await kConfirm(`重置${label}的抽取记录？之后可以重新抽到这些知识点。`, { title: '重置抽取记录' }))) return;
   drawn[subject] = [];
   saveDrawn();
   renderDrawer(subject);
@@ -773,10 +836,10 @@ function renderJudgeDrawer(subject) {
   drawer.appendChild(listBox);
 }
 
-function resetJudgeSubject(subject) {
+async function resetJudgeSubject(subject) {
   const meta = SUBJECTS.find((s) => s.id === subject);
   const label = meta ? meta.name : subject;
-  if (!window.confirm(`重置${label}的判断记录？已答题目与正确率都会清零。`)) return;
+  if (!(await kConfirm(`重置${label}的判断记录？已答题目与正确率都会清零。`, { title: '重置判断记录' }))) return;
   judgeDrawn[subject] = [];
   judgeStats[subject] = { right: 0, wrong: 0, lv: emptyLevelStats() };
   saveJudge();
@@ -1490,10 +1553,10 @@ function renderChoiceDrawer(subject) {
   });
   drawer.appendChild(listBox);
 }
-function resetChoiceSubject(subject) {
+async function resetChoiceSubject(subject) {
   const meta = SUBJECTS.find((s) => s.id === subject);
   const label = meta ? meta.name : subject;
-  if (!window.confirm(`重置${label}的选择题记录？已答题目与正确率都会清零。`)) return;
+  if (!(await kConfirm(`重置${label}的选择题记录？已答题目与正确率都会清零。`, { title: '重置选择题记录' }))) return;
   choiceDrawn[subject] = [];
   choiceStats[subject] = { right: 0, wrong: 0, lv: emptyLevelStats() };
   saveChoice();
@@ -1521,10 +1584,10 @@ function bindChoice() {
     $('cLevels').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === btn));
     updateChoiceStat();
   });
-  $('cReset').addEventListener('click', () => {
+  $('cReset').addEventListener('click', async () => {
     const meta = state.subject === 'all' ? null : SUBJECTS.find((s) => s.id === state.subject);
     const label = meta ? meta.name : '全部科目';
-    if (!window.confirm(`重置${label}的选择题记录？已答题目与正确率都会清零。`)) return;
+    if (!(await kConfirm(`重置${label}的选择题记录？已答题目与正确率都会清零。`, { title: '重置选择题记录' }))) return;
     choiceSubjects().forEach((id) => {
       choiceDrawn[id] = [];
       choiceStats[id] = { right: 0, wrong: 0, lv: emptyLevelStats() };
@@ -1700,7 +1763,7 @@ async function downloadSelectedBanks() {
 async function removeDownloadedBank(subject) {
   const meta = bankMetaOf(subject);
   const label = meta ? meta.name : subject;
-  if (!window.confirm(`删除已下载的${label}题库？内置题库不受影响，之后可以重新下载。`)) return;
+  if (!(await kConfirm(`删除已下载的${label}题库？内置题库不受影响，之后可以重新下载。`, { title: '删除题库', danger: true, okText: '删除' }))) return;
   try {
     await bridge.bankRemove(subject);
     const load = await bridge.bankLoad();
@@ -1805,10 +1868,10 @@ function bindJudge() {
     cancelChallenge();
     drawJudge();
   });
-  $('jReset').addEventListener('click', () => {
+  $('jReset').addEventListener('click', async () => {
     const meta = state.subject === 'all' ? null : SUBJECTS.find((s) => s.id === state.subject);
     const label = meta ? meta.name : '全部科目';
-    if (!window.confirm(`重置${label}的判断记录？已答题目与正确率都会清零。`)) return;
+    if (!(await kConfirm(`重置${label}的判断记录？已答题目与正确率都会清零。`, { title: '重置判断记录' }))) return;
     cancelChallenge();
     judgeResetScope();
     state.judge.history = [];

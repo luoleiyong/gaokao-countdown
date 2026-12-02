@@ -354,7 +354,7 @@ body.ai-open .k-topbar{-webkit-app-region:no-drag}
    颜色只用变量：--text / --dim / --faint / --gold / --gold-soft /
    --gold-deep / --line / --line-strong / --panel / --panel-strong /
    --bg-solid / --bg-deep / --red / --shadow
-   半透明一律 color-mix(in srgb, var(--gold) N%, ...)，四套皮肤自适应
+   半透明一律 color-mix(in srgb, var(--gold) N%, ...)，多套皮肤自适应
    ========================================================== */
 
 .ai-box{
@@ -1306,6 +1306,36 @@ body.judge-right .k-judge-swipe--right{opacity:1}
   border-color:color-mix(in srgb,var(--gold) 46%,transparent);
   background:var(--gold-soft);
 }
+/* 主题化确认弹窗：替代系统 window.confirm，配色跟随当前皮肤 */
+.k-confirm-box{
+  width:min(360px,86vw);
+  align-items:stretch;text-align:center;
+  padding:24px 24px 20px;
+}
+.k-confirm__seal{
+  width:34px;height:34px;margin:0 auto 10px;
+  display:grid;place-items:center;
+  border:1px solid color-mix(in srgb,var(--gold) 55%,transparent);
+  border-radius:8px;
+  background:var(--gold-soft);
+  color:var(--gold);
+  font-family:var(--font-title);font-size:17px;
+  transform:rotate(-4deg);
+}
+.k-confirm__title{
+  margin:0;font-family:var(--font-title);font-weight:400;
+  font-size:17px;letter-spacing:.14em;color:var(--text);
+}
+.k-confirm__msg{
+  margin-top:12px;
+  font-size:12.5px;line-height:1.8;color:var(--dim);
+  overflow-wrap:anywhere;word-break:break-word;
+}
+.k-confirm__acts{
+  display:flex;justify-content:center;gap:10px;margin-top:20px;
+}
+.k-confirm__acts .btn-ghost,
+.k-confirm__acts .btn-primary{padding:9px 22px;font-size:12.5px}
 .k-bank-box{
   width:min(640px,92vw);max-height:min(86vh,600px);
   align-items:stretch;gap:12px;padding:20px 22px 16px;
@@ -1353,6 +1383,10 @@ body.judge-right .k-judge-swipe--right{opacity:1}
   box-shadow:inset 0 0 0 1px rgba(168,50,50,.12);
 }
 body[data-skin="starry"] .k-bank-seal{color:#e08383;border-color:rgba(224,131,131,.6)}
+body[data-skin="tokyo"] .k-bank-seal,
+body[data-skin="dracula"] .k-bank-seal,
+body[data-skin="nord"] .k-bank-seal,
+body[data-skin="rose"] .k-bank-seal{color:#e08383;border-color:rgba(224,131,131,.6)}
 body[data-skin="warm"] .k-bank-seal,
 body[data-skin="bamboo"] .k-bank-seal{color:#a83232;border-color:rgba(168,50,50,.55)}
 .k-bank-meta{font-size:10.5px;line-height:1.55;color:var(--faint);min-width:0}

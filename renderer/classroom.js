@@ -3,7 +3,7 @@
 
 const $ = (id) => document.getElementById(id);
 const DAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-const SKINS = ['board', 'starry', 'warm', 'bamboo'];
+const SKINS = ['board', 'starry', 'warm', 'bamboo', 'tokyo', 'dracula', 'nord', 'rose'];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const bridge = window.gaokao || createMockBridge();
 

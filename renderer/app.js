@@ -26,7 +26,11 @@ const SKIN_META = [
   { id: 'board', name: '黑板粉笔', c: ['#22332c', '#d9b64a'] },
   { id: 'starry', name: '星河夜航', c: ['#18203a', '#e6c96c'] },
   { id: 'warm', name: '晨光纸卷', c: ['#efe4cc', '#b07d2b'] },
-  { id: 'bamboo', name: '青竹小院', c: ['#dfe9dc', '#6f8a46'] }
+  { id: 'bamboo', name: '青竹小院', c: ['#dfe9dc', '#6f8a46'] },
+  { id: 'tokyo', name: '极夜蓝调', c: ['#1a1b26', '#7aa2f7'] },
+  { id: 'dracula', name: '德古拉紫', c: ['#282a36', '#bd93f9'] },
+  { id: 'nord', name: '北境霜蓝', c: ['#2e3440', '#88c0d0'] },
+  { id: 'rose', name: '樱花夜语', c: ['#232136', '#ebbcba'] }
 ];
 /* 桌宠台词与动作频率：以当前（慢）为 1 倍，整体缩放各类触发间隔 */
 const PET_FREQ_META = [
@@ -105,7 +109,7 @@ const state = {
   /* AI 助手抽屉的两个开关：初值 true，打开抽屉时按 aiConfig() 校准 */
   aiThink: true,
   aiWeb: true,
-  /* 每日热点卡片：默认每天 08:00 自动抓取 */
+  /* 每日热点卡片：默认每天 08:00 自动搜索 */
   news: { enabled: true, time: '08:00', date: '', items: [], sources: [], trend: '', error: '', at: 0 },
   newsExpanded: false,
   /* 主界面字号档位：0.9 / 1 / 1.15 / 1.3 */
@@ -251,7 +255,11 @@ async function boot() {
   state.aiReady = s.aiReady !== false;
   state.aiReadyError = s.aiReadyError || '';
   state.news = Object.assign(
-    { enabled: true, time: '08:00', date: '', items: [], sources: [], error: '', at: 0 },
+    {
+      enabled: true, name: '每日热点搜索', time: '08:00', end: '22:00', every: 0,
+      prompt: '', sort: true, trendOn: true, sourceIds: [], sourceOptions: [],
+      date: '', items: [], sources: [], error: '', at: 0
+    },
     s.news && typeof s.news === 'object' ? s.news : {}
   );
   state.debug = !!s.debugMode;
@@ -1483,10 +1491,38 @@ function petFreqDelay(base) {
 /* ---------------- 渲染：每日热点卡片 ---------------- */
 const NEWS_CARD_LIMIT = 4;
 const NEWS_CARD_EXPANDED = 8;
+/* 自动化搜索任务模板：点一下填入任务名、搜索要求、间隔与搜索源 */
+const NEWS_AUTO_TEMPLATES = [
+  {
+    id: 'policy', name: '高考政策', desc: '教育部与权威媒体', taskName: '高考政策搜索',
+    prompt: '搜索高考政策、招生录取、考试安排与教育部最新通知，优先教育部和主流媒体发布。',
+    every: 4, sourceIds: ['moe', 'people', 'xinhua', 'chinanews', 'bing']
+  },
+  {
+    id: 'edu', name: '教育动态', desc: '校园与教育新闻', taskName: '教育动态搜索',
+    prompt: '搜索教育政策、校园安全、考试与升学相关新闻，优先教育部与权威媒体。',
+    every: 4, sourceIds: ['moe', 'people', 'xinhua', 'chinanews', 'weibo']
+  },
+  {
+    id: 'tech', name: '科技前沿', desc: 'AI 与科技媒体', taskName: '科技前沿搜索',
+    prompt: '搜索人工智能、芯片、航天与科技创新新闻，优先权威科技媒体。',
+    every: 6, sourceIds: ['qbitai', 'ithome', 'solidot', 'bing']
+  },
+  {
+    id: 'intl', name: '国际要闻', desc: '国内外重大事件', taskName: '国际要闻搜索',
+    prompt: '搜索国际局势、外交与国内外重大事件，优先权威媒体。',
+    every: 6, sourceIds: ['bing', 'people', 'xinhua', 'chinanews']
+  },
+  {
+    id: 'daily', name: '每日综合', desc: '综合热榜与要闻', taskName: '每日热点搜索',
+    prompt: '', every: 0,
+    sourceIds: ['toutiao', 'baidu', 'zhihu', 'weibo', 'zhihuHot', 'people', 'xinhua', 'chinanews', 'moe', 'bing']
+  }
+];
 
 function newsCardMeta() {
   const n = state.news || {};
-  if (n.enabled === false) return '自动抓取已关闭';
+  if (n.enabled === false) return '自动搜索已关闭';
   if (n.date && n.date === dateKey()) {
     const at = Number(n.at) || 0;
     if (at) {
@@ -1495,7 +1531,9 @@ function newsCardMeta() {
     }
     return '今日已更新';
   }
-  return `每天 ${n.time || '08:00'} 自动更新`;
+  const every = Number(n.every) || 0;
+  if (every > 0) return `每天 ${n.time || '08:00'}–${n.end || '22:00'} 每 ${every} 小时搜索`;
+  return `每天 ${n.time || '08:00'} 自动搜索`;
 }
 
 function renderNewsCard() {
@@ -1514,7 +1552,7 @@ function renderNewsCard() {
     hint.className = 'news-card__empty';
     hint.textContent = n.error
       ? `今天的热点还没取到：${n.error}`
-      : `今天 ${n.time || '08:00'} 自动抓取，稍等一下`;
+      : `今天 ${n.time || '08:00'} 自动搜索，稍等一下`;
     box.appendChild(hint);
   } else {
     const limit = state.newsExpanded ? NEWS_CARD_EXPANDED : NEWS_CARD_LIMIT;
@@ -1544,7 +1582,7 @@ function renderNewsCard() {
     } else if (items.length) {
       foot.textContent = `共 ${items.length} 条 · 点标题用浏览器打开`;
     } else {
-      foot.textContent = `每天 ${n.time || '08:00'} 抓取`;
+      foot.textContent = `每天 ${n.time || '08:00'} 搜索`;
     }
   }
   const more = $('btnNewsMore');
@@ -1604,7 +1642,7 @@ function renderNewsDetail() {
     if (!items.length) {
       empty.textContent = n.error
         ? `今天的热点还没取到：${n.error}`
-        : `今天 ${n.time || '08:00'} 自动抓取，稍等一下`;
+        : `今天 ${n.time || '08:00'} 自动搜索，稍等一下`;
     }
   }
   syncNewsAutoUI();
@@ -1625,7 +1663,7 @@ function closeNewsDetail() {
 async function refreshNewsNow(btn, idleText) {
   if (!btn || btn.disabled) return;
   btn.disabled = true;
-  btn.textContent = '抓取中';
+  btn.textContent = '搜索中';
   try {
     const res = await bridge.newsRefresh();
     if (res && res.ok) {
@@ -1635,10 +1673,10 @@ async function refreshNewsNow(btn, idleText) {
       toast(n ? `已更新 ${n} 条今日热点` : '暂未获取到今日热点');
     } else {
       renderNewsCard();
-      toast((res && res.error) || '抓取失败，请稍后再试');
+      toast((res && res.error) || '搜索失败，请稍后再试');
     }
   } catch (e) {
-    toast('抓取失败，请稍后再试');
+    toast('搜索失败，请稍后再试');
   } finally {
     btn.disabled = false;
     btn.textContent = idleText || '刷新';
@@ -1646,19 +1684,182 @@ async function refreshNewsNow(btn, idleText) {
 }
 
 function syncNewsAutoUI() {
-  const on = !(state.news && state.news.enabled === false);
-  const time = (state.news && state.news.time) || '08:00';
+  const n = state.news || {};
+  const on = n.enabled !== false;
+  const name = n.name || '每日热点搜索';
+  const time = n.time || '08:00';
+  const end = n.end || '22:00';
+  const every = Number(n.every) || 0;
+  const prompt = String(n.prompt || '');
   const sw = $('switchNewsAuto');
   if (sw) {
     sw.classList.toggle('on', on);
     sw.setAttribute('aria-pressed', String(on));
   }
+  const nameEl = $('newsAutoName');
+  if (nameEl) nameEl.textContent = name;
   const label = $('newsAutoStatus');
-  if (label) label.textContent = on ? `每天 ${time}` : '已关闭';
-  const input = $('inputNewsTime');
-  if (input) {
-    input.value = time;
-    input.disabled = !on;
+  if (label) {
+    label.textContent = on
+      ? (every > 0 ? `每天 ${time}–${end}，每 ${every} 小时搜索一次` : `每天 ${time} 搜索一次`)
+      : '已关闭';
+  }
+  const preview = $('newsAutoPromptPreview');
+  if (preview) {
+    preview.textContent = prompt
+      ? `搜索要求：${prompt}`
+      : '未填写搜索要求，按重要度排序';
+  }
+  const sourceIds = Array.isArray(n.sourceIds) ? n.sourceIds : [];
+  const options = Array.isArray(n.sourceOptions) ? n.sourceOptions : [];
+  const sourceNames = sourceIds
+    .map((id) => {
+      const opt = options.find((o) => o.id === id);
+      return opt ? opt.name : id;
+    })
+    .filter(Boolean);
+  const sourcePreview = $('newsAutoSourcesPreview');
+  if (sourcePreview) {
+    sourcePreview.textContent = sourceNames.length
+      ? `搜索源：${sourceNames.slice(0, 4).join(' / ')}${sourceNames.length > 4 ? ` 等 ${sourceNames.length} 个` : ''}`
+      : '搜索源：默认';
+  }
+}
+
+/* 搜索源分组渲染：选项由主进程 newsBrief 下发，避免两处维护 */
+function renderNewsSourceOptions() {
+  const box = $('newsAutoSources');
+  if (!box) return;
+  const options = Array.isArray(state.news && state.news.sourceOptions) ? state.news.sourceOptions : [];
+  const chosen = new Set(Array.isArray(state.news && state.news.sourceIds) ? state.news.sourceIds : []);
+  box.innerHTML = '';
+  const groups = [];
+  options.forEach((o) => {
+    if (!o || !o.id) return;
+    let group = groups.find((g) => g.name === (o.group || '其他'));
+    if (!group) {
+      group = { name: o.group || '其他', items: [] };
+      groups.push(group);
+    }
+    group.items.push(o);
+  });
+  groups.forEach((g) => {
+    const row = document.createElement('div');
+    row.className = 'news-source-group';
+    const name = document.createElement('span');
+    name.className = 'news-source-group__name';
+    name.textContent = g.name;
+    const items = document.createElement('div');
+    items.className = 'news-source-items';
+    g.items.forEach((o) => {
+      const label = document.createElement('label');
+      label.className = 'news-source-opt';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = o.id;
+      cb.checked = chosen.has(o.id);
+      const text = document.createElement('span');
+      text.textContent = o.name;
+      label.appendChild(cb);
+      label.appendChild(text);
+      items.appendChild(label);
+    });
+    row.appendChild(name);
+    row.appendChild(items);
+    box.appendChild(row);
+  });
+}
+
+function renderNewsTemplates() {
+  const box = $('newsAutoTemplates');
+  if (!box) return;
+  box.innerHTML = '';
+  NEWS_AUTO_TEMPLATES.forEach((t) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'news-template-chip';
+    btn.title = `套用「${t.name}」模板`;
+    const name = document.createElement('b');
+    name.textContent = t.name;
+    const desc = document.createElement('span');
+    desc.textContent = t.desc;
+    btn.appendChild(name);
+    btn.appendChild(desc);
+    btn.addEventListener('click', () => applyNewsTemplate(t));
+    box.appendChild(btn);
+  });
+}
+
+function applyNewsTemplate(t) {
+  if (!t) return;
+  const setVal = (id, v) => { const el = $(id); if (el) el.value = v; };
+  setVal('newsAutoNameInput', t.taskName || t.name);
+  setVal('newsAutoPromptInput', t.prompt || '');
+  setVal('newsAutoEveryInput', String(Number(t.every) || 0));
+  const chosen = new Set(Array.isArray(t.sourceIds) ? t.sourceIds : []);
+  document.querySelectorAll('#newsAutoSources input[type="checkbox"]').forEach((cb) => {
+    cb.checked = chosen.has(cb.value);
+  });
+  toast(`已套用「${t.name}」模板，可继续修改后保存`);
+}
+
+function openNewsAutoModal() {
+  const n = state.news || {};
+  renderNewsTemplates();
+  renderNewsSourceOptions();
+  const setVal = (id, v) => { const el = $(id); if (el) el.value = v; };
+  setVal('newsAutoNameInput', n.name || '每日热点搜索');
+  setVal('newsAutoStartInput', n.time || '08:00');
+  setVal('newsAutoEndInput', n.end || '22:00');
+  setVal('newsAutoEveryInput', String(Number(n.every) || 0));
+  setVal('newsAutoPromptInput', n.prompt || '');
+  const sort = $('newsAutoSortInput');
+  if (sort) sort.checked = n.sort !== false;
+  const trend = $('newsAutoTrendInput');
+  if (trend) trend.checked = n.trendOn !== false;
+  const modal = $('newsAutoModal');
+  if (modal) modal.hidden = false;
+  setTimeout(() => { const el = $('newsAutoNameInput'); if (el) el.focus(); }, 40);
+}
+
+function closeNewsAutoModal() {
+  const modal = $('newsAutoModal');
+  if (modal) modal.hidden = true;
+}
+
+async function saveNewsAutoModal() {
+  const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const name = String(($('newsAutoNameInput') || {}).value || '').replace(/\s+/g, ' ').trim().slice(0, 20);
+  const time = String(($('newsAutoStartInput') || {}).value || '').trim();
+  const end = String(($('newsAutoEndInput') || {}).value || '').trim();
+  const every = Number(($('newsAutoEveryInput') || {}).value) || 0;
+  const prompt = String(($('newsAutoPromptInput') || {}).value || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const sourceIds = Array.from(document.querySelectorAll('#newsAutoSources input[type="checkbox"]:checked'))
+    .map((el) => el.value)
+    .filter(Boolean);
+  const sort = !!($('newsAutoSortInput') || {}).checked;
+  const trend = !!($('newsAutoTrendInput') || {}).checked;
+  if (!name) return toast('请填写任务名称');
+  if (!timeRe.test(time) || !timeRe.test(end)) return toast('请选择有效的时间');
+  if (every > 0 && end <= time) return toast('结束时间要晚于开始时间');
+  if (!sourceIds.length) return toast('请至少选择一个搜索源');
+  const btn = $('btnNewsAutoSave');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await bridge.newsConfig({ name, time, end, every, prompt, sourceIds, sort, trend });
+    if (!res || !res.ok) {
+      toast((res && res.error) || '保存失败，请重试');
+      return;
+    }
+    state.news = Object.assign({}, state.news, res);
+    syncNewsAutoUI();
+    renderNewsCard();
+    closeNewsAutoModal();
+    toast('自动化搜索任务已保存');
+  } catch (e) {
+    toast('保存失败，请重试');
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -5973,7 +6174,7 @@ function bindEvents() {
     el.addEventListener('click', closeEventsModal);
   });
 
-  // 每日热点：开关与抓取时间
+  // 每日热点：开关、搜索时间、时段、间隔与 AI 搜索要求
   syncNewsAutoUI();
   $('switchNewsAuto').addEventListener('click', async () => {
     const next = !(state.news && state.news.enabled !== false);
@@ -5984,23 +6185,14 @@ function bindEvents() {
       const res = await bridge.newsConfig({ enabled: next });
       if (res && res.ok) state.news.enabled = res.enabled !== false;
     } catch (e) { /* 忽略，界面已先切 */ }
-    toast(next ? `已开启，每天 ${(state.news && state.news.time) || '08:00'} 自动抓取热点` : '已关闭每天自动抓取热点');
+    toast(next ? `已开启，每天 ${(state.news && state.news.time) || '08:00'} 自动搜索热点` : '已关闭每天自动搜索热点');
   });
-  $('inputNewsTime').addEventListener('change', async (e) => {
-    const v = String(e.target.value || '').trim();
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) {
-      e.target.value = (state.news && state.news.time) || '08:00';
-      return toast('请选择有效的时间');
-    }
-    state.news = Object.assign({}, state.news, { time: v });
-    syncNewsAutoUI();
-    renderNewsCard();
-    try {
-      const res = await bridge.newsConfig({ time: v });
-      if (res && res.ok) state.news.time = res.time || v;
-    } catch (err) { /* 忽略 */ }
-    toast('已改为每天 ' + v + ' 抓取热点');
-  });
+  $('btnNewsAutoEdit').addEventListener('click', openNewsAutoModal);
+  $('btnNewsAutoClose').addEventListener('click', closeNewsAutoModal);
+  $('btnNewsAutoCancel').addEventListener('click', closeNewsAutoModal);
+  $('btnNewsAutoSave').addEventListener('click', saveNewsAutoModal);
+  const newsAutoBackdrop = document.querySelector('#newsAutoModal .modal__backdrop');
+  if (newsAutoBackdrop) newsAutoBackdrop.addEventListener('click', closeNewsAutoModal);
   $('btnNewsRefresh').addEventListener('click', (e) => {
     e.stopPropagation();
     refreshNewsNow($('btnNewsRefresh'), '刷新');
@@ -6022,6 +6214,11 @@ function bindEvents() {
   const newsBackdrop = document.querySelector('#newsModal .modal__backdrop');
   if (newsBackdrop) newsBackdrop.addEventListener('click', closeNewsDetail);
   document.addEventListener('keydown', (e) => {
+    const auto = $('newsAutoModal');
+    if (e.key === 'Escape' && auto && !auto.hidden) {
+      closeNewsAutoModal();
+      return;
+    }
     const modal = $('newsModal');
     if (e.key === 'Escape' && modal && !modal.hidden) closeNewsDetail();
   });
@@ -6283,7 +6480,7 @@ function createMockBridge() {
     aiTest: async () => ({ ok: false, error: '浏览器预览模式不支持真实调用' }),
     aiListModels: async () => ({ ok: false, error: '浏览器预览模式不支持获取模型列表' }),
     aiHot: async () => ({ ok: true, date: dateKey(), count: 0, text: '（浏览器预览模式不联网取热点）', error: '' }),
-    newsBrief: async () => ({ ok: true, enabled: true, time: '08:00', date: '', today: dateKey(), items: [], sources: [], error: '', at: 0 }),
+    newsBrief: async () => ({ ok: true, enabled: true, name: '每日热点搜索', time: '08:00', end: '22:00', every: 0, prompt: '', sort: true, trendOn: true, sourceIds: [], sourceOptions: [], date: '', today: dateKey(), items: [], sources: [], error: '', at: 0 }),
     newsRefresh: async () => ({ ok: false, error: '浏览器预览模式不联网取热点' }),
     newsConfig: async () => ({ ok: true, enabled: true, time: '08:00' }),
     onNewsUpdated: () => {},

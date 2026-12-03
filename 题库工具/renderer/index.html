@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>题库工坊</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header class="titlebar" id="titlebar">
+    <span class="brand-seal" aria-hidden="true">题</span>
+    <div class="brand">
+      <strong>题库工坊</strong>
+      <span>知识百宝箱 · 题库编辑台</span>
+    </div>
+    <span class="titlebar-chip" id="modeChip" hidden>演示数据</span>
+    <div class="titlebar-spacer"></div>
+    <button class="ai-entry update-entry" id="updateEntry" type="button" title="检查更新">检查更新</button>
+    <button class="ai-entry" id="aiEntry" type="button" title="AI 设置" aria-label="AI 设置">
+      <span class="ai-dot" id="aiDot"></span>
+      <span id="aiEntryLabel">AI 设置</span>
+    </button>
+    <div class="win-controls">
+      <button class="win-btn" id="winMin" type="button" title="最小化" aria-label="最小化">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5h6" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+      </button>
+      <button class="win-btn" id="winMax" type="button" title="最大化" aria-label="最大化">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="2.2" y="2.2" width="5.6" height="5.6" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+      </button>
+      <button class="win-btn close" id="winClose" type="button" title="关闭" aria-label="关闭">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="side-scroll">
+        <section class="side-card">
+          <div class="side-head">
+            <h2 class="side-title">题库位置</h2>
+            <button class="link-btn" id="btnRedetect" type="button">重新检测</button>
+          </div>
+          <div class="select-shell dark"><select id="dirSelect" class="select dark" aria-label="题库目录"></select></div>
+          <div class="dir-path" id="dirPath">正在检测题库目录…</div>
+          <div class="dir-actions">
+            <button class="btn ghost sm" id="btnPickDir" type="button">选择文件夹</button>
+            <span class="badge" id="dirBadge">未检测</span>
+          </div>
+          <div class="dir-subjects" id="dirSubjects"></div>
+        </section>
+
+        <section class="side-card">
+          <div class="side-head">
+            <h2 class="side-title">学科</h2>
+            <span class="side-note">十科</span>
+          </div>
+          <div class="subject-grid" id="subjectGrid"></div>
+          <div class="subject-meta" id="subjectMeta">请选择学科</div>
+        </section>
+
+        <section class="side-card">
+          <div class="side-head">
+            <h2 class="side-title">导入</h2>
+          </div>
+          <div class="imp-tabs" role="tablist">
+            <button class="imp-tab active" data-imptab="file" type="button" role="tab" aria-selected="true">文件</button>
+            <button class="imp-tab" data-imptab="text" type="button" role="tab" aria-selected="false">粘贴文本</button>
+          </div>
+          <div class="imp-panel" id="impFilePanel">
+            <button class="dropzone" id="dropzone" type="button">
+              <span class="doc-ico" aria-hidden="true"></span>
+              <b>拖入文档，或点击选择</b>
+              <small>docx / pdf / txt / md</small>
+            </button>
+            <div class="file-chip" id="fileChip" hidden></div>
+          </div>
+          <div class="imp-panel" id="impTextPanel" hidden>
+            <textarea id="importText" class="side-ta" spellcheck="false" placeholder="1. 若物体做匀速直线运动，则它所受合力为零。&#10;答案：正确&#10;解析：匀速直线运动加速度为零，合外力为零。&#10;&#10;2. 下列物理量中属于矢量的是（ ）&#10;A. 路程&#10;B. 时间&#10;C. 速度&#10;D. 质量&#10;答案：C"></textarea>
+          </div>
+        </section>
+
+        <section class="side-card">
+          <div class="side-head">
+            <h2 class="side-title">解析选项</h2>
+          </div>
+          <div class="opt-line">
+            <label for="optMode">答案位置</label>
+            <div class="select-shell dark"><select id="optMode" class="select dark">
+              <option value="auto">自动判断</option>
+              <option value="inline">每题下方</option>
+              <option value="tail">卷尾答案</option>
+            </select></div>
+          </div>
+          <div class="opt-line">
+            <label for="optType">默认题型</label>
+            <div class="select-shell dark"><select id="optType" class="select dark">
+              <option value="auto">自动识别</option>
+              <option value="judge">判断题</option>
+              <option value="choice">选择题</option>
+            </select></div>
+          </div>
+          <div class="opt-line">
+            <label for="optLevel">默认难度</label>
+            <div class="select-shell dark"><select id="optLevel" class="select dark">
+              <option value="1">基础</option>
+              <option value="2">中等</option>
+              <option value="3">难题</option>
+            </select></div>
+          </div>
+          <label class="ai-toggle" for="optAi">
+            <input type="checkbox" id="optAi">
+            <span class="ai-toggle-track" aria-hidden="true"><i></i></span>
+            <span class="ai-toggle-text">使用 AI 辅助解析</span>
+          </label>
+          <div class="opt-hint">补全题干 / 选项 / 答案 / 解析，需要配置模型</div>
+        </section>
+      </div>
+
+      <div class="side-actions">
+        <button class="btn parse" id="btnParse" type="button">
+          <span>开始解析</span>
+          <kbd>Ctrl + Enter</kbd>
+        </button>
+        <div class="parse-steps" id="parseSteps" hidden>
+          <span data-step="0">读取文档</span><i></i><span data-step="1">识别题目</span><i></i><span data-step="2">匹配答案</span>
+        </div>
+      </div>
+
+      <div class="side-foot">
+        <span id="appVersion">题库工坊</span>
+        <span>Ctrl + O 打开文件</span>
+      </div>
+    </aside>
+
+    <section class="workspace">
+      <div class="toolbar">
+        <div class="view-tabs" role="tablist" aria-label="视图切换">
+          <button class="view-tab active" data-view="edit" type="button" role="tab" aria-selected="true">校对</button>
+          <button class="view-tab" data-view="preview" type="button" role="tab" aria-selected="false">题库预览</button>
+        </div>
+        <div class="stats" id="stats"></div>
+      </div>
+      <main class="content" id="content"></main>
+      <footer class="actionbar" id="actionbar" hidden></footer>
+    </section>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="undo-bar" id="undoBar" hidden aria-live="polite"></div>
+<div class="modal-layer" id="modalLayer" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,56 @@
+{
+  "appId": "com.trae.bank.studio",
+  "productName": "题库工坊",
+  "copyright": "仅限个人学习与教学使用",
+  "compression": "normal",
+  "npmRebuild": false,
+  "directories": {
+    "output": "dist-bank-tool"
+  },
+  "extraMetadata": {
+    "name": "bank-studio",
+    "version": "1.3.0",
+    "description": "题库工坊：把 Word / PDF / 文本整理成知识百宝箱 bank.json",
+    "main": "题库工具/main.js"
+  },
+  "files": [
+    "package.json",
+    "题库工具/**/*",
+    "!题库工具/test/**",
+    "!题库工具/AGENTS.md",
+    "!题库工具/builder.json",
+    "node_modules/**/*",
+    "!node_modules/.bin/**",
+    "!node_modules/electron/**",
+    "!node_modules/electron-builder/**",
+    "!node_modules/**/{test,tests,__tests__,example,examples,doc,docs,types,typings,man}/**",
+    "!node_modules/**/*.{md,map,ts,flow,svg}",
+    "!node_modules/**/*.min.js",
+    "!node_modules/codepage/bits/**",
+    "!node_modules/codepage/dist/**",
+    "!node_modules/cfb/dist/**",
+    "!node_modules/xlsx/dist/**"
+  ],
+  "extraResources": [
+    {
+      "from": "node_modules/pdfjs-dist",
+      "to": "pdfjs-dist",
+      "filter": [
+        "package.json",
+        "legacy/build/pdf.mjs",
+        "legacy/build/pdf.worker.mjs",
+        "cmaps/**",
+        "standard_fonts/**"
+      ]
+    }
+  ],
+  "win": {
+    "target": [
+      "portable"
+    ],
+    "icon": "题库工具/build/icon.png"
+  },
+  "portable": {
+    "artifactName": "BankStudio-${version}-portable.${ext}"
+  }
+}

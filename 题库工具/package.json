@@ -1,0 +1,13 @@
+{
+  "name": "bank-studio",
+  "version": "1.3.0",
+  "private": true,
+  "description": "题库工坊：把 Word / PDF / 文本整理成知识百宝箱 bank.json",
+  "main": "main.js",
+  "license": "MIT",
+  "dependencies": {
+    "docx": "^9.16.1",
+    "jszip": "^3.10.2",
+    "pdfjs-dist": "^4.10.38"
+  }
+}

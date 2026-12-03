@@ -175,6 +175,8 @@ const state = {
     startX: 0,
     startY: 0,
     dx: 0,
+    mode: 'pending',
+    scrollStartTop: 0,
     challenge: { active: false, total: 10, done: 0, right: 0, queue: [], finished: false }
   },
   /* 选择题 */
@@ -429,6 +431,9 @@ function applyExternalBanks(banks) {
         img: item.img || '',
         imgData: item.imgData || '',
         imgMissing: !!item.imgMissing,
+        imgs: Array.isArray(item.imgs) ? item.imgs.slice() : (item.img ? [item.img] : []),
+        imgsData: Array.isArray(item.imgsData) ? item.imgsData.slice() : [],
+        imgsMissing: !!item.imgMissing,
         f: item.f || ''
       });
     });
@@ -453,6 +458,9 @@ function applyExternalBanks(banks) {
         img: item.img || '',
         imgData: item.imgData || '',
         imgMissing: !!item.imgMissing,
+        imgs: Array.isArray(item.imgs) ? item.imgs.slice() : (item.img ? [item.img] : []),
+        imgsData: Array.isArray(item.imgsData) ? item.imgsData.slice() : [],
+        imgsMissing: !!item.imgMissing,
         f: item.f || ''
       });
     });
@@ -1152,25 +1160,36 @@ function renderJudgeHint(q) {
   $('jHintCredit').hidden = q.subject !== 'chemistry';
   setHintOpen(false);
 }
-function renderQuestionImage(boxId, q) {
+function renderQuestionImages(boxId, q) {
   const box = $(boxId);
   if (!box) return;
-  const img = box.querySelector('img');
+  box.querySelectorAll('img').forEach((node) => node.remove());
   box.hidden = true;
   box.classList.remove('is-missing');
-  if (img) {
-    img.removeAttribute('src');
-    img.hidden = false;
+  if (!q) return;
+  const list = Array.isArray(q.imgsData) ? q.imgsData : [];
+  let shown = 0;
+  let missing = false;
+  const addImage = (src) => {
+    const img = document.createElement('img');
+    img.alt = '题目配图';
+    img.src = src;
+    box.appendChild(img);
+    shown += 1;
+  };
+  if (list.length) {
+    list.forEach((entry) => {
+      if (entry && entry.data) addImage(entry.data);
+      else if (entry) missing = true;
+    });
+  } else if (q.imgData) {
+    addImage(q.imgData);
+  } else if (q.img) {
+    missing = true;
   }
-  if (!q || !q.img) return;
-  if (q.imgData) {
-    if (img) img.src = q.imgData;
-    box.hidden = false;
-  } else if (q.imgMissing) {
-    if (img) img.hidden = true;
-    box.classList.add('is-missing');
-    box.hidden = false;
-  }
+  if (!shown && !missing) return;
+  box.hidden = false;
+  if (missing) box.classList.add('is-missing');
 }
 function showJudgeQuestion(q) {
   const j = state.judge;
@@ -1193,7 +1212,7 @@ function showJudgeQuestion(q) {
   const jPos = JUDGE_ALL.filter((x) => x.subject === q.subject).indexOf(q) + 1;
   $('jNo').textContent = `第 ${jPos} 题 · ${judgeLevelName(q.lv)} / 共 ${judgeCountOf(q.subject)} 题`;
   $('jQuestion').innerHTML = kRichText(q.q);
-  renderQuestionImage('jImage', q);
+  renderQuestionImages('jImage', q);
   $('jFormula').hidden = !q.f;
   $('jFormula').innerHTML = q.f ? kFormulaBlock(q.f) : '';
   $('jHintToggle').classList.toggle('has-formula', !!q.f);
@@ -1436,7 +1455,7 @@ function showChoiceQuestion(q) {
   const cPos = CHOICE_ALL.filter((x) => x.subject === q.subject).indexOf(q) + 1;
   $('cNo').textContent = `第 ${cPos} 题 · ${judgeLevelName(q.lv)} / 共 ${choiceCountOf(q.subject)} 题`;
   $('cQuestion').innerHTML = kRichText(q.q);
-  renderQuestionImage('cImage', q);
+  renderQuestionImages('cImage', q);
   renderChoiceHint(q);
   renderChoiceOptions(q);
   $('cAnswer').hidden = true;
@@ -1896,6 +1915,8 @@ function bindJudge() {
     j.startX = e.clientX;
     j.startY = e.clientY;
     j.dx = 0;
+    j.mode = 'pending';
+    j.scrollStartTop = card.closest('.k-judge-stage').scrollTop;
     card.classList.add('dragging');
     card.classList.remove('snap');
     card.style.transition = 'none';
@@ -1904,7 +1925,28 @@ function bindJudge() {
   card.addEventListener('pointermove', (e) => {
     const j = state.judge;
     if (!j.dragging) return;
-    j.dx = e.clientX - j.startX;
+    const dx = e.clientX - j.startX;
+    const dy = e.clientY - j.startY;
+    if (j.mode === 'pending') {
+      /* 先判方向：纵向占优进入滚动模式，横向占优才左右滑 */
+      if (Math.abs(dy) > Math.abs(dx) + 4) {
+        j.mode = 'v';
+        card.classList.remove('dragging');
+        card.style.transform = '';
+        document.body.classList.remove('judge-left', 'judge-right');
+      } else if (Math.abs(dx) > Math.abs(dy) + 4) {
+        j.mode = 'h';
+      } else {
+        return;
+      }
+    }
+    if (j.mode === 'v') {
+      const stage = card.closest('.k-judge-stage');
+      if (stage) stage.scrollTop = j.scrollStartTop - dy;
+      j.dx = 0;
+      return;
+    }
+    j.dx = dx;
     card.style.transform = `translateX(${j.dx}px) rotate(${j.dx / 28}deg)`;
     document.body.classList.toggle('judge-left', j.dx < -18);
     document.body.classList.toggle('judge-right', j.dx > 18);
@@ -1913,12 +1955,20 @@ function bindJudge() {
     const j = state.judge;
     if (!j.dragging) return;
     j.dragging = false;
+    const mode = j.mode;
+    j.mode = 'pending';
     card.classList.remove('dragging');
     card.classList.add('snap');
     const dx = j.dx;
     j.dx = 0;
     try { card.releasePointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
-    if (Math.abs(dx) >= 88) {
+    if (mode === 'v') {
+      /* 滚动模式结束不触发答题 */
+      card.style.transform = '';
+      document.body.classList.remove('judge-left', 'judge-right');
+      return;
+    }
+    if (mode === 'h' && Math.abs(dx) >= 88) {
       answerJudge(dx < 0);
     } else {
       card.style.transform = '';
@@ -1930,6 +1980,7 @@ function bindJudge() {
     const j = state.judge;
     if (!j.dragging) return;
     j.dragging = false;
+    j.mode = 'pending';
     card.classList.remove('dragging');
     card.classList.add('snap');
     j.dx = 0;

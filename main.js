@@ -18,7 +18,8 @@ try { DOCX = require('docx'); } catch { /* 缺少 Word 组件时导出 docx 会�
 let MAMMOTH = null;
 try { MAMMOTH = require('mammoth'); } catch { /* 缺少解析组件时不能读取 docx */ }
 
-const USER_DIR = path.join(app.getPath('appData'), 'GaokaoCountdown');
+/* 测试可用 GK_APPDATA_DIR 指向临时目录，避免读写用户真实数据 */
+const USER_DIR = path.join(process.env.GK_APPDATA_DIR || app.getPath('appData'), 'GaokaoCountdown');
 const STORE_FILE = path.join(USER_DIR, 'store.json');
 /* 免密票据：由 tools/admin-unlock.js 写入，过期自动失效 */
 const ADMIN_TICKET_FILE = path.join(USER_DIR, 'admin-unlock.json');
@@ -118,9 +119,20 @@ function bankNormalizePayload(raw, subject) {
     if (why.length < 5) throw new Error(tag + ' 解析过短');
     if (h.length < 3) throw new Error(tag + ' 知识点提示过短');
     if (![1, 2, 3].includes(lv)) throw new Error(tag + ' 难度需为 1 / 2 / 3');
+    const imgList = [];
+    if (item.imgs != null) {
+      if (!Array.isArray(item.imgs)) throw new Error(tag + ' imgs 需为数组');
+      if (item.imgs.length > 30) throw new Error(tag + ' imgs 最多 30 张');
+      item.imgs.forEach((value) => {
+        const rel = bankImageRel(value);
+        if (!rel) throw new Error(tag + ' imgs 需为相对路径的 png / jpg / webp / gif / bmp');
+        if (!imgList.includes(rel)) imgList.push(rel);
+      });
+    }
     const img = bankImageRel(item.img);
     if (item.img && !img) throw new Error(tag + ' img 需为相对路径的 png / jpg / webp / gif / bmp');
-    return { id, q, why, h, lv, img, f: bankCleanText(item.f, 500) };
+    if (img && !imgList.includes(img)) imgList.unshift(img);
+    return { id, q, why, h, lv, img: imgList[0] || '', imgs: imgList, f: bankCleanText(item.f, 500) };
   }
   const judge = judgeIn.map((item, i) => {
     const out = base(item, i, 'j');
@@ -238,14 +250,18 @@ function bankLocalEntry(subject) {
 function bankAttachImages(data, subject) {
   const root = path.join(bankDir(), subject);
   data.judge.concat(data.choice).forEach((item) => {
-    if (!item.img) return;
-    try {
-      const uri = bankImageDataUri(path.join(root, ...item.img.split('/')));
-      if (uri) item.imgData = uri;
-      else item.imgMissing = true;
-    } catch (e) {
-      item.imgMissing = true;
-    }
+    const rels = Array.isArray(item.imgs) && item.imgs.length ? item.imgs : (item.img ? [item.img] : []);
+    if (!rels.length) return;
+    item.imgsData = rels.map((rel) => {
+      try {
+        const uri = bankImageDataUri(path.join(root, ...rel.split('/')));
+        return { rel, data: uri, missing: !uri };
+      } catch (e) {
+        return { rel, data: '', missing: true };
+      }
+    });
+    item.imgData = item.imgsData[0].data || '';
+    if (!item.imgData) item.imgMissing = true;
   });
   return data;
 }
@@ -6255,7 +6271,7 @@ function wireIpc() {
         if (prev) {
           prev.judge.concat(prev.choice).forEach((x) => {
             prevIds.add(x.id);
-            prevImg.set(x.id, x.img || '');
+            prevImg.set(x.id, (x.imgs || (x.img ? [x.img] : [])).join('|'));
           });
         }
         let added = 0;
@@ -6272,9 +6288,12 @@ function wireIpc() {
         const base = url.slice(0, url.lastIndexOf('/') + 1);
         const need = [];
         data.judge.concat(data.choice).forEach((x) => {
-          if (!x.img) return;
-          const target = path.join(dir, subject, ...x.img.split('/'));
-          if (!prevIds.has(x.id) || prevImg.get(x.id) !== x.img || !fs.existsSync(target)) need.push(x.img);
+          const sig = (x.imgs || (x.img ? [x.img] : [])).join('|');
+          if (!sig) return;
+          x.imgs.forEach((rel) => {
+            const target = path.join(dir, subject, ...rel.split('/'));
+            if (!prevIds.has(x.id) || prevImg.get(x.id) !== sig || !fs.existsSync(target)) need.push(rel);
+          });
         });
         const rels = Array.from(new Set(need));
         const missing = [];

@@ -147,6 +147,14 @@ function isAnswerHeading(text) {
   return /^(参考答案(与|及)?解析|参考答案|答案与解析|答案及解析|答案解析|解析与答案|答案|解析)$/.test(s);
 }
 
+// 填空题 / 解答题等非选择题小节不进入题库，遇到后跳过整节，避免公式图并进上一题。
+function detectSkipHeading(text) {
+  const raw = String(text == null ? '' : text).replace(/[:：].*$/, '');
+  const s = stripHeadingPrefix(raw);
+  if (!s || s.length > 26) return false;
+  return /^(填空题|解答题|计算题|证明题|实验题|综合题|应用题|非选择题|选考题|作文题|第\s*[ⅡII]+\s*卷)/.test(s);
+}
+
 // PDF 页脚、页码、导出稿水印不应混进题干 / 解析 / 知识点提示。
 function isPageNoise(text) {
   const s = String(text == null ? '' : text).trim();
@@ -208,7 +216,10 @@ function makeQStart(numberStr, rest) {
 
 // ---------- 选项 ----------
 function splitOptions(text) {
-  const src = String(text == null ? '' : text);
+  // 学科网数学卷常把选项写成「B 若，，则」：字母后只有空格，没有点号。
+  // 只把行首单个 A-D + 空白补成 B．，避免正文里的 A 被误判。
+  let src = String(text == null ? '' : text);
+  src = src.replace(/^([A-Da-d])[ \u3000]+(?=\S)/, (all, letter) => letter.toUpperCase() + '．');
   const marks = [];
   OPTION_MARK_RE.lastIndex = 0;
   let m;
@@ -363,14 +374,14 @@ function processContent(text, cur, state, isStartLine) {
   if (!isStartLine && cur.lastOpt >= 0 && cur.optSeen.size > 0) {
     // 多行选项的续行。解析版常在选项后紧跟「由图可知…」「故选…」，
     // 这类分析文字不能并进选项，转入解析。
-    const looksAnalysis = /^(由图|读图|结合材料|分析可知|由此可知|综上所述|因此|所以|故选|故答案|答案|解析|分析|【详解】|【分析】)/.test(plain)
+    const looksAnalysis = /^(由图|读图|结合材料|分析可知|由此可知|综上所述|因此|所以|故选|故答案|答案|解析|分析|对于选项|【详解】|【分析】)/.test(plain)
       || /故选/.test(plain);
-    if (!looksAnalysis) {
-      const idx = cur.lastOpt;
-      cur.options[idx] = cur.options[idx] ? cur.options[idx] + ' ' + plain : plain;
+    if (cur.whyLines.length || looksAnalysis) {
+      cur.whyLines.push(plain);
       return;
     }
-    cur.whyLines.push(plain);
+    const idx = cur.lastOpt;
+    cur.options[idx] = cur.options[idx] ? cur.options[idx] + ' ' + plain : plain;
     return;
   }
   cur.stemLines.push(plain);
@@ -725,6 +736,7 @@ function parseQuestionsCore(blocks, options) {
     sectionType: null,
     fieldMode: null,
     inAnswer: false,
+    inSkip: false,
     answerLines: [],
     answerPage: null,
     multiAnswers: [],
@@ -789,6 +801,7 @@ function parseQuestionsCore(blocks, options) {
     if (typeHeading) {
       finalizeCurrent();
       state.sectionType = typeHeading;
+      state.inSkip = false;
       state.fieldMode = null;
       state.lastNumber = 0;
       if (images.length) state.pendingImages.push(...images);
@@ -798,9 +811,19 @@ function parseQuestionsCore(blocks, options) {
     if (isAnswerHeading(trimmed)) {
       finalizeCurrent();
       state.inAnswer = true;
+      state.inSkip = false;
       state.answerPage = state.answerPage || unit.page || 1;
       return;
     }
+
+    if (detectSkipHeading(trimmed)) {
+      finalizeCurrent();
+      state.inSkip = true;
+      state.sectionType = null;
+      state.fieldMode = null;
+      return;
+    }
+    if (state.inSkip) return;
 
     let start = detectQuestionStart(text, state.lastNumber + 1);
     // 有些真题只写年份来源、不写题号；上一题选项已齐且本行是「下列关于…( )」时，
@@ -993,7 +1016,7 @@ function sectionStats(blocks) {
 
 function classifySection(section) {
   if (/重温知识|微点拨|知识梳理|方法总结|易错提醒|考点突破/.test(section.key || '')) return 'other';
-  if (/非选择题|第\s*(?:Ⅱ|II)\s*卷/.test(section.heading || '')) return 'other';
+  if (/非选择题|第\s*(?:Ⅱ|II)\s*卷|填空题|解答题|计算题|证明题|实验题|综合题|应用题|作文/.test(section.heading || '')) return 'other';
   const stats = sectionStats(section.blocks);
   if (stats.bareAnswers >= 2 || section.key === '答案区') return 'answers';
   if (stats.options >= 2 || stats.brackets >= 2) return 'questions';

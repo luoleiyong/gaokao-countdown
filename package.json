@@ -1,6 +1,6 @@
 {
   "name": "gaokao-countdown",
-  "version": "3.4.0",
+  "version": "3.4.1",
   "description": "高考倒计时",
   "main": "main.js",
   "author": {
@@ -11,12 +11,14 @@
     "start": "electron .",
     "build": "electron-builder --win portable nsis",
     "build:official": "node scripts/build-official.js dist30",
+    "build:banktool": "node scripts/build-bank-tool.js dist-bank-tool",
     "verify": "electron scripts/verify-assets.js",
     "verify:fast": "electron scripts/verify-assets.js --fast"
   },
   "devDependencies": {
     "electron": "^33.0.0",
-    "electron-builder": "^25.0.0"
+    "electron-builder": "^25.0.0",
+    "pdfjs-dist": "^4.10.38"
   },
   "build": {
     "appId": "com.trae.gaokao.countdown",

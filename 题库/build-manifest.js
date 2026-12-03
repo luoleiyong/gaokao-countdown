@@ -28,15 +28,32 @@ function text(value, max) {
   return String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, max);
 }
 const IMAGE_RE = /^[A-Za-z0-9_\-]+(\/[A-Za-z0-9_\-]+)*\.(png|jpe?g|webp|gif|bmp)$/i;
+function imageRel(value) {
+  const rel = String(value).replace(/\\/g, '/').replace(/^\.\//, '').trim();
+  if (!IMAGE_RE.test(rel) || rel.split('/').some((seg) => seg === '..')) return '';
+  return rel;
+}
 function checkImage(item, tag, folder) {
-  if (item.img == null || item.img === '') return;
-  const rel = String(item.img).replace(/\\/g, '/').replace(/^\.\//, '').trim();
-  if (!IMAGE_RE.test(rel) || rel.split('/').some((seg) => seg === '..')) {
-    throw new Error(tag + ' img 需为相对路径的 png / jpg / webp / gif / bmp');
+  const list = [];
+  if (item.imgs != null) {
+    if (!Array.isArray(item.imgs)) throw new Error(tag + ' imgs 需为数组');
+    if (item.imgs.length > 30) throw new Error(tag + ' imgs 最多 30 张');
+    item.imgs.forEach((value) => {
+      const rel = imageRel(value);
+      if (!rel) throw new Error(tag + ' imgs 需为相对路径的 png / jpg / webp / gif / bmp');
+      if (!list.includes(rel)) list.push(rel);
+    });
   }
-  if (!fs.existsSync(path.join(ROOT, folder, ...rel.split('/')))) {
-    throw new Error(tag + ' 缺少配图文件：' + folder + '/' + rel);
+  if (item.img != null && item.img !== '') {
+    const rel = imageRel(item.img);
+    if (!rel) throw new Error(tag + ' img 需为相对路径的 png / jpg / webp / gif / bmp');
+    if (!list.includes(rel)) list.unshift(rel);
   }
+  list.forEach((rel) => {
+    if (!fs.existsSync(path.join(ROOT, folder, ...rel.split('/')))) {
+      throw new Error(tag + ' 缺少配图文件：' + folder + '/' + rel);
+    }
+  });
 }
 function validateBank(raw, subject, label) {
   if (!raw || typeof raw !== 'object') throw new Error(label + ' 不是对象');

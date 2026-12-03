@@ -58,8 +58,8 @@
 题库工坊是把 Word / PDF / 文本整理成外部题库 `bank.json` 的独立桌面工具，支持判断题 / 选择题、题内或卷尾答案、一题多图、解析与知识点提示、AI 辅助解析、校对与 Word / PDF 核对稿。
 
 - 分支：[`bank-studio`](https://github.com/luoleiyong/gaokao-countdown/tree/bank-studio)
-- 使用说明：[题库工具/README.md](题库工具/README.md)
-- 版本记录：[题库工具/CHANGELOG.md](题库工具/CHANGELOG.md)
+- 使用说明：[题库工具/README.md](https://github.com/luoleiyong/gaokao-countdown/blob/bank-studio/题库工具/README.md)
+- 版本记录：[题库工具/CHANGELOG.md](https://github.com/luoleiyong/gaokao-countdown/blob/bank-studio/题库工具/CHANGELOG.md)
 - 打包：`node scripts/build-bank-tool.js dist-bank-tool`，产物 `BankStudio-<版本>-portable.exe`
 - AI：Kilo 免费池 / Pollinations / OVH / LLM7 / 智谱 / 商汤 / 自定义；不内置 Key，Key 只加密保存在本机
 - 自动更新：GitHub Release tag `bank-studio-vX.Y.Z`，客户端「检查更新」提示新版本并打开发布页

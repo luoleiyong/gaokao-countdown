@@ -7,6 +7,8 @@
 - 不内置任何 API Key；Key 只经 Electron `safeStorage` 加密保存在本机
 - 不自动上传题库、不自动提交、不自动发布
 
+更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 功能
 
 | 功能 | 说明 |
@@ -93,6 +95,14 @@ node scripts\build-bank-tool.js dist-bank-tool
 - 发布 tag：`bank-studio-vX.Y.Z`，Release 上传 `BankStudio-X.Y.Z-portable.exe`。
 - 客户端「检查更新」优先请求 GitHub Releases API；网络不通时读取 jsDelivr 上的 `update/bank-version.json`。
 - 当前只提示新版本并打开发布页，下载与替换由用户完成。
+
+发布步骤：
+
+1. 同步修改 `题库工具/package.json` 与 `builder.json` 的版本号；
+2. 运行 `node scripts/build-bank-tool.js dist-bank-tool`；
+3. 提交并推送 `bank-studio` 分支；
+4. 在 GitHub 创建 tag `bank-studio-vX.Y.Z` 的 Release，上传 portable exe；
+5. 需要 CDN 兜底时，更新 `update/bank-version.json` 的 `version` / `notes` / `url`。
 
 ## 目录
 

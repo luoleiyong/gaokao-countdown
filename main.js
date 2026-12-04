@@ -1508,6 +1508,8 @@ const LOG_LABELS = {
   WEATHER_CN_FAIL: '中国天气网获取失败',
   WEATHER_HOURLY_OK: '逐小时天气获取成功',
   WEATHER_HOURLY_FAIL: '逐小时天气获取失败',
+  WEATHER_ADVICE_OK: '天气建议生成成功',
+  WEATHER_ADVICE_FAIL: '天气建议生成失败',
   UPDATE_CHECK: '检查更新',
   UPDATE_API_FAIL: '更新接口连接失败',
   UPDATE_ERR: '更新检查失败',
@@ -1949,21 +1951,54 @@ async function resolveCnCity() {
   return { id: '101010100', name: '北京', source: 'fallback' };
 }
 
+/* 从脚本文本里按大括号配对取一个 var 对象（fc 里有嵌套花括号，不能用非贪婪正则截） */
+function extractJsObject(text, name) {
+  const m = new RegExp('var\\s+' + name + '\\s*=\\s*\\{').exec(String(text || ''));
+  if (!m) return null;
+  const start = m.index + m[0].length - 1;
+  let depth = 0;
+  let inStr = false;
+  let quote = '';
+  let esc = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === quote) inStr = false;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { inStr = true; quote = ch; continue; }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
 async function fetchCnWeather(loc) {
   let now = null;
+  let fcList = [];
   try {
     const text = await fetchText(
-      'http://d1.weather.com.cn/weather_index/' + loc.id + '.html',
+      'http://d1.weather.com.cn/weather_index/' + loc.id + '.html?_=' + Date.now(),
       8000,
       CN_WEATHER_HEADERS
     );
     const m = text.match(/var\s+dataSK\s*=\s*(\{[\s\S]*?\});/);
     if (m) now = JSON.parse(m[1]);
+    const fcText = extractJsObject(text, 'fc');
+    if (fcText) {
+      const fc = JSON.parse(fcText);
+      if (fc && Array.isArray(fc.f)) fcList = fc.f;
+    }
   } catch { /* 当前实况失败，继续尝试取预报 */ }
 
   let days = [];
   try {
-    const html = await fetchText('http://www.weather.com.cn/weather/' + loc.id + '.shtml', 9000);
+    const html = await fetchText('http://www.weather.com.cn/weather/' + loc.id + '.shtml?_=' + Date.now(), 9000);
     const re = /<li class="sky[^"]*"[\s\S]*?<\/li>/g;
     let m;
     while ((m = re.exec(html)) && days.length < 3) {
@@ -2027,8 +2062,55 @@ async function fetchCnWeather(loc) {
     } catch { /* 忽略备用接口 */ }
   }
 
+  /* fc 里有白天 / 夜间风向风力与当天最高、最低温；HTML 今天一栏常只剩最低温，用它校正并让当天风向更完整 */
+  if (days.length && fcList.length) {
+    days.forEach((day, i) => {
+      const d = new Date();
+      d.setDate(d.getDate() + i);
+      const f = fcList.find((x) => {
+        const mm = String((x && x.fi) || '').trim().match(/^(\d{1,2})\/(\d{1,2})$/);
+        return mm && Number(mm[1]) === d.getMonth() + 1 && Number(mm[2]) === d.getDate();
+      });
+      if (!f) return;
+      const hi = parseInt(f.fc, 10);
+      const lo = parseInt(f.fd, 10);
+      if (Number.isFinite(hi)) day.max = hi;
+      if (Number.isFinite(lo)) day.min = lo;
+      const dirs = [];
+      [f.fe, f.ff].forEach((v) => {
+        const s = String(v || '').trim();
+        if (s && dirs.indexOf(s) < 0) dirs.push(s);
+      });
+      const levels = [];
+      [f.fg, f.fh].forEach((v) => {
+        const s = String(v || '').trim();
+        if (s && levels.indexOf(s) < 0) levels.push(s);
+      });
+      if (dirs.length) day.windDir = dirs.join('转');
+      if (levels.length) day.windLevel = levels.join('转');
+    });
+  }
+
+  /* 今天一栏改用实况风向风力：日预报的白天 / 夜间风力常比观测值小，会出现「外面风很大却显示 <3级」 */
+  if (days.length && now) {
+    const liveDir = String(now.WD || '').trim();
+    const liveLevel = String(now.WS || '').trim();
+    if (liveDir) days[0].windDir = liveDir;
+    if (liveLevel) days[0].windLevel = liveLevel;
+  }
+
   if (!now && !days.length) return null;
   const temp = now && Number.isFinite(Number(now.temp)) ? Math.round(Number(now.temp)) : days[0].max;
+  /* dataSK.time 是观测时间（如 22:35），比本地抓取时间更能说明风为什么短时间内不变 */
+  const obsTime = now ? String(now.time || '').trim() : '';
+  let obsAt = 0;
+  if (/^\d{1,2}:\d{2}$/.test(obsTime)) {
+    const parts = obsTime.split(':').map(Number);
+    const t = new Date();
+    t.setHours(parts[0], parts[1], 0, 0);
+    if (t.getTime() > Date.now() + 5 * 60 * 1000) t.setDate(t.getDate() - 1);
+    obsAt = t.getTime();
+  }
   return {
     ok: true,
     city: (now && now.cityname) || loc.name,
@@ -2036,13 +2118,103 @@ async function fetchCnWeather(loc) {
     humidity: now ? parseInt(now.SD, 10) || 0 : 0,
     wind: now ? parseInt(now.wse, 10) || 0 : 0,
     windDir: now ? String(now.WD || '') : '',
+    windLevel: now ? String(now.WS || '') : '',
     aqi: now ? parseInt(now.aqi, 10) || 0 : 0,
     code: 0,
     desc: (now && now.weather) || (days[0] && days[0].desc) || '天气',
     days,
+    obsTime,
+    obsAt,
     source: 'weather.com.cn',
     updatedAt: Date.now()
   };
+}
+
+/* ---------------- 天气建议：由 AI 结合当前天气生成，失败时渲染层回退本地规则 ---------------- */
+let weatherAdviceCache = { key: '', ts: 0, items: [], error: '' };
+const WEATHER_ADVICE_OK_TTL = 30 * 60 * 1000;
+const WEATHER_ADVICE_FAIL_TTL = 2 * 60 * 1000;
+
+function weatherAdviceKey(w) {
+  const days = (Array.isArray(w && w.days) ? w.days : []).slice(0, 3)
+    .map((d) => [d.date, d.desc, d.max, d.min, d.windDir, d.windLevel].join('|'))
+    .join(';');
+  return [w && w.city, w && w.temp, w && w.desc, w && w.humidity, w && w.wind, w && w.windDir, w && w.windLevel, w && w.gust, w && w.aqi, days].join('::');
+}
+
+function weatherAdvicePrompt(w) {
+  const days = (Array.isArray(w && w.days) ? w.days : []).slice(0, 3);
+  const labels = ['今天', '明天', '后天'];
+  const nowBits = [
+    w && w.desc,
+    Number.isFinite(Number(w && w.temp)) ? Math.round(Number(w.temp)) + '°' : '',
+    w && w.humidity ? '湿度 ' + w.humidity + '%' : '',
+    w && w.windDir ? w.windDir + (w.windLevel ? ' ' + w.windLevel : '') + (w.wind ? ' ' + w.wind + 'km/h' : '') : '',
+    w && w.gust ? '阵风 ' + w.gust + 'km/h' : '',
+    w && w.aqi ? 'AQI ' + w.aqi : ''
+  ].filter(Boolean).join('，');
+  const dayBits = days.length
+    ? days.map((d, i) => [
+        labels[i] || '第 ' + (i + 1) + ' 天',
+        d.desc,
+        (d.min != null ? d.min + '~' : '') + (d.max != null ? d.max + '°' : ''),
+        [d.windDir, d.windLevel].filter(Boolean).join(' ')
+      ].filter(Boolean).join(' ')).join('；')
+    : '暂无';
+  const now = new Date();
+  const timeText = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  return [
+    '请根据下面的天气数据和当前时间，给高中生写 3 条接下来半天到一天的提醒，覆盖穿衣、出行和户外活动。',
+    '要求：每条一句，14-34 个字；尽量带上数据里的温度、风力或空气质量；直接说做法，例如「早晚 19°，外套别急着脱」；数据里没有雨雪大风就不要提；不要提到 AI、模型或数据来源；不要编号和项目符号；每行一条，只输出这 3 行纯文本。',
+    '---',
+    '城市：' + ((w && w.city) || '本地'),
+    '当前时间：' + timeText,
+    '现在：' + (nowBits || '暂无'),
+    '未来三天：' + dayBits
+  ].join('\n');
+}
+
+function parseWeatherAdvice(text, w) {
+  let lines = String(text || '').replace(/\r/g, '\n').split('\n').map((raw) => {
+    let line = String(raw || '').replace(/\*\*/g, '').replace(/^[\s>`#]+/, '').trim();
+    line = line.replace(/^(?:[-*•·—]+|\d+[.、)）]|[（(]\d+[)）]|第[一二三四五六七八九十]+[条点][：:、]?)\s*/, '');
+    line = line.replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim();
+    return line;
+  }).filter(Boolean);
+  /* 模型常把三条建议写成一行用分号隔开，这里拆开 */
+  if (lines.length < 2 && lines.length) {
+    lines = lines[0].split(/[。；;！!？?]/).map((s) => s.trim()).filter(Boolean);
+  }
+  const weatherText = [
+    w && w.desc,
+    ...(Array.isArray(w && w.days) ? w.days.map((d) => d && d.desc) : [])
+  ].join(' ');
+  const hasRain = /雨|雪|雷/.test(weatherText);
+  const out = [];
+  lines.forEach((line) => {
+    let text = line.replace(/[，,、：:\s]+$/, '').trim();
+    if (text && !/[。！？!?]$/.test(text)) text += '。';
+    if (text.length < 8 || text.length > 62) return;
+    if (/(AI|人工智能|大模型|语言模型|数据来源)/i.test(text)) return;
+    if (!hasRain && /[雨雪雷]/.test(text)) return;
+    if (out.indexOf(text) >= 0) return;
+    out.push(text);
+  });
+  return out.slice(0, 4);
+}
+
+async function generateWeatherAdvice(w) {
+  if (!w || !w.ok) throw new Error('天气数据还没准备好');
+  const gen = await aiChat([
+    {
+      role: 'system',
+      content: '你是一名细心的中学班主任，用简体中文给高中生写简短、具体的天气提醒。只输出纯文本，不用 Markdown，不要提到 AI 或模型。'
+    },
+    { role: 'user', content: weatherAdvicePrompt(w) }
+  ], { maxTokens: 320, timeout: 25000, tries: 1, think: false, temperature: 0.35, query: '天气建议', maxModels: 3 });
+  const items = parseWeatherAdvice(gen.content, w);
+  if (items.length < 2) throw new Error('生成的建议内容不足');
+  return { items, model: gen.model };
 }
 
 /* ---- Open-Meteo（海外网络环境备用） ---- */
@@ -2114,9 +2286,15 @@ async function fetchHourlyForecast(cityName) {
   const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + loc.lat +
     '&longitude=' + loc.lon +
     '&hourly=temperature_2m,weather_code,precipitation_probability' +
+    '&current=wind_gusts_10m,wind_speed_10m,wind_direction_10m' +
     '&timezone=auto&forecast_days=2';
   const data = await fetchJson(url, 12000);
-  return parseHourly(data);
+  const cur = data && data.current;
+  const gust = cur ? Number(cur.wind_gusts_10m) : 0;
+  return {
+    hours: parseHourly(data),
+    gust: Number.isFinite(gust) ? Math.round(gust) : 0
+  };
 }
 
 /* 常用城市坐标（用于逐小时预报，避免同名地名定位到错误地区） */
@@ -2163,7 +2341,7 @@ async function fetchWeatherData() {
   const loc = await resolveLocation();
   const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + loc.lat +
     '&longitude=' + loc.lon +
-    '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m' +
+    '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_gusts_10m' +
     '&daily=weather_code,temperature_2m_max,temperature_2m_min' +
     '&hourly=temperature_2m,weather_code,precipitation_probability' +
     '&timezone=auto&forecast_days=3';
@@ -2192,6 +2370,7 @@ async function fetchWeatherData() {
     temp: Math.round(Number(cur.temperature_2m)),
     humidity: Math.round(Number(cur.relative_humidity_2m)),
     wind: Math.round(Number(cur.wind_speed_10m)),
+    gust: Math.round(Number(cur.wind_gusts_10m)) || 0,
     code,
     desc: WMO_DESC[code] || '天气',
     days,
@@ -5530,22 +5709,55 @@ function wireIpc() {
     }
   });
 
-  /* 逐小时预报：按需获取，10 分钟内复用 */
-  let hourlyCache = { key: '', ts: 0, hours: [] };
+  /* 逐小时预报：按需获取，10 分钟内复用；顺带取当前阵风 */
+  let hourlyCache = { key: '', ts: 0, hours: [], gust: 0 };
   ipcMain.handle('weather:hourly', async () => {
     const city = (store.weatherCity || (store.weatherCache && store.weatherCache.data && store.weatherCache.data.city) || '').trim();
     if (hourlyCache.hours.length && hourlyCache.key === city && Date.now() - hourlyCache.ts < 10 * 60 * 1000) {
-      return { ok: true, hours: hourlyCache.hours, cached: true };
+      return { ok: true, hours: hourlyCache.hours, gust: hourlyCache.gust, cached: true };
     }
     try {
-      const hours = await fetchHourlyForecast(city);
-      if (!hours.length) throw new Error('逐小时数据为空');
-      hourlyCache = { key: city, ts: Date.now(), hours };
-      appendLog('WEATHER_HOURLY_OK', { city, count: hours.length });
-      return { ok: true, hours };
+      const res = await fetchHourlyForecast(city);
+      if (!res.hours.length) throw new Error('逐小时数据为空');
+      hourlyCache = { key: city, ts: Date.now(), hours: res.hours, gust: res.gust };
+      if (store.weatherCache && store.weatherCache.data) store.weatherCache.data.gust = res.gust;
+      appendLog('WEATHER_HOURLY_OK', { city, count: res.hours.length, gust: res.gust });
+      return { ok: true, hours: res.hours, gust: res.gust };
     } catch (e) {
       appendLog('WEATHER_HOURLY_FAIL', { message: e.message });
-      return { ok: false, error: e.message, hours: [] };
+      return { ok: false, error: e.message, hours: [], gust: 0 };
+    }
+  });
+
+  /* 天气建议：AI 结合当前天气生成；同一份天气数据 30 分钟内复用，失败 2 分钟内不重复请求 */
+  ipcMain.handle('weather:advice', async () => {
+    if (!store.aiEnabled) return { ok: false, error: 'AI 功能还没开启' };
+    let w = store.weatherCache && store.weatherCache.data;
+    if (!w || !w.ok) {
+      try {
+        w = await fetchWeatherData();
+      } catch (e) {
+        return { ok: false, error: e.message };
+      }
+    }
+    const key = weatherAdviceKey(w);
+    if (weatherAdviceCache.key === key) {
+      const ttl = weatherAdviceCache.items.length ? WEATHER_ADVICE_OK_TTL : WEATHER_ADVICE_FAIL_TTL;
+      if (Date.now() - weatherAdviceCache.ts < ttl) {
+        return weatherAdviceCache.items.length
+          ? { ok: true, items: weatherAdviceCache.items, cached: true }
+          : { ok: false, error: weatherAdviceCache.error };
+      }
+    }
+    try {
+      const res = await generateWeatherAdvice(w);
+      weatherAdviceCache = { key, ts: Date.now(), items: res.items, error: '' };
+      appendLog('WEATHER_ADVICE_OK', { model: res.model, count: res.items.length });
+      return { ok: true, items: res.items };
+    } catch (e) {
+      weatherAdviceCache = { key, ts: Date.now(), items: [], error: e.message };
+      appendLog('WEATHER_ADVICE_FAIL', { message: e.message });
+      return { ok: false, error: e.message };
     }
   });
 

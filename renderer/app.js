@@ -2720,8 +2720,14 @@ async function loadHourlyForecast() {
   try {
     const res = await bridge.getWeatherHourly();
     if (res && res.ok && Array.isArray(res.hours) && res.hours.length) {
-      if (state.weather) state.weather.hours = res.hours;
-      if (!$('weatherModal').hidden && state.weather) renderHourlyForecast(state.weather);
+      if (state.weather) {
+        state.weather.hours = res.hours;
+        if (res.gust) state.weather.gust = Math.round(Number(res.gust)) || 0;
+      }
+      if (!$('weatherModal').hidden && state.weather) {
+        renderWeatherMeta(state.weather);
+        renderHourlyForecast(state.weather);
+      }
     }
   } catch (e) { /* 逐小时失败不影响主天气 */ }
 }
@@ -2733,6 +2739,37 @@ function weatherDaysOf(w) {
     return [{ date: dateKey(), desc: w.desc || '天气', max: Math.round(Number(w.temp)), min: Math.round(Number(w.temp)) }];
   }
   return [];
+}
+
+/* 公里/小时 → 蒲福风级，用来把阵风换算成「几级」 */
+function windLevelOfKmh(kmh) {
+  const n = Number(kmh);
+  if (!Number.isFinite(n) || n < 0) return '';
+  if (n < 1) return '0级';
+  if (n <= 5) return '1级';
+  if (n <= 11) return '2级';
+  if (n <= 19) return '3级';
+  if (n <= 28) return '4级';
+  if (n <= 38) return '5级';
+  if (n <= 49) return '6级';
+  if (n <= 61) return '7级';
+  if (n <= 74) return '8级';
+  if (n <= 88) return '9级';
+  if (n <= 102) return '10级';
+  if (n <= 117) return '11级';
+  return '12级';
+}
+
+function renderWeatherMeta(w) {
+  const meta = [];
+  if (w.humidity) meta.push(`湿度 ${w.humidity}%`);
+  if (w.windDir) meta.push([w.windDir, w.windLevel, `${w.wind}km/h`].filter(Boolean).join(' '));
+  if (w.gust && Number(w.gust) > Number(w.wind || 0) + 3) {
+    const lv = windLevelOfKmh(w.gust);
+    meta.push(`阵风 ${lv ? lv + ' ' : ''}${w.gust}km/h`);
+  }
+  if (w.aqi) meta.push(`AQI ${w.aqi}`);
+  $('wMeta').textContent = meta.join(' · ') || '实时天气';
 }
 
 function buildWeatherAdvice(w) {
@@ -2766,9 +2803,55 @@ function buildWeatherAdvice(w) {
   else if (w.aqi >= 100) list.push(`空气质量一般（AQI ${w.aqi}），敏感人群减少剧烈运动。`);
 
   if (w.humidity >= 85 && max >= 26) list.push('湿度较大，体感闷热，注意室内通风。');
-  if (w.wind >= 25) list.push('风力较大，注意高空坠物，骑行放慢速度。');
+  if (w.wind >= 25 || w.gust >= 50) list.push('风力较大，注意高空坠物，骑行放慢速度。');
   if (list.length < 2) list.push('天气整体平稳，适合按计划复习，课间到户外走一走。');
   return list.slice(0, 5);
+}
+
+/* 天气建议：先显示本地规则，AI 结果回来后原地替换；不显示任何 AI 标识 */
+let weatherAdviceCache = { key: '', items: [] };
+let weatherAdviceSeq = 0;
+let weatherAdvicePending = '';
+
+function weatherAdviceKey(w) {
+  const days = weatherDaysOf(w)
+    .map((d) => [d.date, d.desc, d.max, d.min, d.windDir, d.windLevel].join('|'))
+    .join(';');
+  return [w.city, w.temp, w.desc, w.humidity, w.wind, w.windDir, w.windLevel, w.gust, w.aqi, days].join('::');
+}
+
+function renderWeatherAdvice(items) {
+  const ul = $('wAdvice');
+  ul.innerHTML = '';
+  (Array.isArray(items) ? items : []).forEach((text) => {
+    const li = document.createElement('li');
+    li.textContent = text;
+    ul.appendChild(li);
+  });
+}
+
+async function loadWeatherAdvice(w) {
+  if (!bridge.getWeatherAdvice) return;
+  const key = weatherAdviceKey(w);
+  if (weatherAdviceCache.key === key && weatherAdviceCache.items.length) {
+    renderWeatherAdvice(weatherAdviceCache.items);
+    return;
+  }
+  if (weatherAdvicePending === key) return;
+  weatherAdvicePending = key;
+  const seq = ++weatherAdviceSeq;
+  try {
+    const res = await bridge.getWeatherAdvice();
+    if (seq !== weatherAdviceSeq) return;
+    if (!res || !res.ok || !Array.isArray(res.items) || !res.items.length) return;
+    weatherAdviceCache = { key, items: res.items };
+    if (!state.weather || weatherAdviceKey(state.weather) !== key) return;
+    if ($('weatherModal').hidden) return;
+    renderWeatherAdvice(res.items);
+  } catch (e) { /* 失败时保留本地建议 */ }
+  finally {
+    if (weatherAdvicePending === key) weatherAdvicePending = '';
+  }
 }
 
 function openWeatherDetail() {
@@ -2781,11 +2864,7 @@ function openWeatherDetail() {
   $('wTemp').textContent = `${w.temp}°`;
   $('wDesc').textContent = w.desc || '天气';
 
-  const meta = [];
-  if (w.humidity) meta.push(`湿度 ${w.humidity}%`);
-  if (w.windDir) meta.push(`${w.windDir} ${w.wind}km/h`);
-  if (w.aqi) meta.push(`AQI ${w.aqi}`);
-  $('wMeta').textContent = meta.join(' · ') || '实时天气';
+  renderWeatherMeta(w);
 
   const box = $('wDays');
   box.innerHTML = '';
@@ -2814,16 +2893,13 @@ function openWeatherDetail() {
     loadHourlyForecast();
   }
 
-  const ul = $('wAdvice');
-  ul.innerHTML = '';
-  buildWeatherAdvice(w).forEach((text) => {
-    const li = document.createElement('li');
-    li.textContent = text;
-    ul.appendChild(li);
-  });
+  renderWeatherAdvice(buildWeatherAdvice(w));
+  loadWeatherAdvice(w);
 
-  const t = new Date(w.updatedAt || Date.now());
-  const sourceName = w.source === 'weather.com.cn' ? '中国天气网' : 'Open-Meteo';
+  const t = new Date(w.obsAt || w.updatedAt || Date.now());
+  const sourceName = w.source === 'weather.com.cn'
+    ? (w.gust ? '中国天气网 · 阵风 Open-Meteo' : '中国天气网')
+    : 'Open-Meteo';
   $('wUpdated').textContent = `更新于 ${pad2(t.getHours())}:${pad2(t.getMinutes())} · ${sourceName}`;
   $('weatherModal').hidden = false;
 }

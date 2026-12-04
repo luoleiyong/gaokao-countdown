@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('gaokao', {
   clearEggVideo: (key) => ipcRenderer.invoke('egg:clear-video', key),
   getWeather: () => ipcRenderer.invoke('weather:get'),
   getWeatherHourly: () => ipcRenderer.invoke('weather:hourly'),
+  getWeatherAdvice: () => ipcRenderer.invoke('weather:advice'),
   checkUpdate: () => ipcRenderer.invoke('app:check-update'),
   downloadUpdate: (urls) => ipcRenderer.invoke('app:download-update', urls),
   downloadUpdatePackage: (payload) => ipcRenderer.invoke('app:update-download', payload),

@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('gaokao', {
   setClassFullscreen: (on) => ipcRenderer.invoke('window:set-class-fullscreen', on),
   pickTimerBackground: () => ipcRenderer.invoke('timer:pick-background'),
   deleteTimerBackground: (url) => ipcRenderer.invoke('timer:delete-background', url),
+  pickEggVideo: (key) => ipcRenderer.invoke('egg:pick-video', key),
+  clearEggVideo: (key) => ipcRenderer.invoke('egg:clear-video', key),
   getWeather: () => ipcRenderer.invoke('weather:get'),
   getWeatherHourly: () => ipcRenderer.invoke('weather:hourly'),
   checkUpdate: () => ipcRenderer.invoke('app:check-update'),

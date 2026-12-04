@@ -1272,6 +1272,13 @@ body.judge-right .k-judge-swipe--right{opacity:1}
   border:1px solid rgba(58,46,30,.22);
   font-style:normal;font-size:11px;color:rgba(58,46,30,.6);
 }
+.k-choice-option__body{flex:1;min-width:0}
+.k-choice-option__imgs{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.k-choice-option__imgs img{
+  display:block;max-width:100%;max-height:96px;width:auto;height:auto;
+  border-radius:4px;background:#fff;
+}
+.k-choice-option__imgs em{font-style:normal;font-size:10.5px;color:#a83232}
 .k-choice-option:hover:not(:disabled){
   border-color:rgba(168,50,50,.32);
   background:rgba(255,255,255,.5);

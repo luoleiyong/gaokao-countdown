@@ -82,6 +82,7 @@ const state = {
   backupCustom: false,
   backupFallback: false,
   backupDefaultPath: '',
+  eggVideos: {},
   lastCourseKey: '',
   lastHomeCourseKey: '',
   aiEnabled: false,
@@ -242,6 +243,7 @@ async function boot() {
   state.backupCustom = !!s.backupCustom;
   state.backupFallback = !!s.backupFallback;
   state.backupDefaultPath = s.backupDefaultPath || '';
+  state.eggVideos = s.eggVideos && typeof s.eggVideos === 'object' ? s.eggVideos : {};
   state.aiEnabled = s.aiEnabled !== false;
   state.aiProvider = s.aiProvider || 'zhipu';
   state.aiProviderName = s.aiProviderName || '智谱 GLM';
@@ -454,6 +456,7 @@ function renderToday() {
   if (dayEggBtn) {
     dayEggBtn.hidden = eggDay == null;
     dayEggBtn.dataset.eggDay = eggDay == null ? '' : String(eggDay);
+    dayEggBtn.textContent = isNewYearEggKey(eggDay) ? '观看新年彩蛋' : '观看高考彩蛋';
   }
   const eggResetBtn = $('btnEggReset');
   if (eggResetBtn) {
@@ -694,14 +697,19 @@ function fishPickLine(lines) {
   return line;
 }
 
-/* 明天命中彩蛋时，气泡会和正常台词一样随机出现预告，不限次数 */
+/* 彩蛋预告：里程碑提前 1 天，新年彩蛋提前 2 天；气泡随机出现，不限次数 */
 function fishPickScheduledLine(lines) {
-  const egg = tomorrowEggDay();
-  if (egg != null) {
-    const pool = FISH_EGG_PREVIEW_LINES[egg];
-    if (Array.isArray(pool) && pool.length && Math.random() < 0.5) {
-      return fishPickLine(pool);
-    }
+  const keys = [];
+  const tomorrow = tomorrowEggDay();
+  if (tomorrow != null) keys.push(tomorrow);
+  const t = new Date();
+  t.setHours(0, 0, 0, 0);
+  t.setDate(t.getDate() + 2);
+  const ny = newYearEggKey(t);
+  if (ny && !keys.includes(ny)) keys.push(ny);
+  const pools = keys.filter((k) => Array.isArray(FISH_EGG_PREVIEW_LINES[k]) && FISH_EGG_PREVIEW_LINES[k].length);
+  if (pools.length && Math.random() < 0.5) {
+    return fishPickLine(FISH_EGG_PREVIEW_LINES[pools[Math.floor(Math.random() * pools.length)]]);
   }
   return fishPickLine(lines);
 }
@@ -1898,16 +1906,32 @@ function tick() {
   }
 }
 
-/* 当天命中的彩蛋：高考日 0 天，或 200 / 100 / 30 天 */
+/* 当天命中的彩蛋：新年（跨年夜 / 元旦）、高考日 0 天，或 200 / 100 / 30 天 */
 function isExamDay() {
   return dateKey() === state.targetDate;
 }
 
+/* 新年彩蛋按公历判断：12-31 跨年夜、01-01 元旦；年份展示时实时计算 */
+function newYearEggKey(d = new Date()) {
+  const month = d.getMonth() + 1;
+  const day = d.getDate();
+  if (month === 12 && day === 31) return 'nyEve';
+  if (month === 1 && day === 1) return 'nyDay';
+  return null;
+}
+
+function isNewYearEggKey(key) {
+  return key === 'nyEve' || key === 'nyDay';
+}
+
+/* 彩蛋 key 统一用字符串：'0' / '200' / '100' / '30' / 'nyEve' / 'nyDay' */
 function todayEggDay() {
-  if (isExamDay()) return 0;
+  if (isExamDay()) return '0';
+  const ny = newYearEggKey();
+  if (ny) return ny;
   const days = calc().days;
   if (days === 0) return null;
-  return MILESTONE_EGGS[days] ? days : null;
+  return MILESTONE_EGGS[days] ? String(days) : null;
 }
 
 /* 明天命中的彩蛋日：用于桌宠提前一天暗示 */
@@ -1915,18 +1939,25 @@ function tomorrowEggDay() {
   const t = new Date();
   t.setHours(0, 0, 0, 0);
   t.setDate(t.getDate() + 1);
-  if (dateKey(t) === state.targetDate) return 0;
+  if (dateKey(t) === state.targetDate) return '0';
+  const ny = newYearEggKey(t);
+  if (ny) return ny;
   const days = calc().days - 1;
   if (days <= 0) return null;
-  return MILESTONE_EGGS[days] ? days : null;
+  return MILESTONE_EGGS[days] ? String(days) : null;
+}
+
+/* 自动播放记录：高考彩蛋跟考试日期走，新年彩蛋跟当天日期走 */
+function eggStorageKey(key) {
+  return 'gk-egg-auto-' + key + '-' + (isNewYearEggKey(key) ? state.today : state.targetDate);
 }
 
 /* 彩蛋可以重复触发：自动只在当天播一次，之后通过按钮手动重播 */
 function maybeTodayEgg() {
-  const days = todayEggDay();
-  if (days == null) return;
+  const eggKey = todayEggDay();
+  if (eggKey == null) return;
   if (msEggPending != null || !$('msEgg').hidden) return;
-  const key = 'gk-egg-auto-' + days + '-' + state.targetDate;
+  const key = eggStorageKey(eggKey);
   // 刚点过「重置彩蛋播放」的当天不立即补弹，留到下次打开程序
   if (msEggResetHold === key) return;
   try {
@@ -1935,7 +1966,7 @@ function maybeTodayEgg() {
     return;
   }
   msEggAutoKey = key;
-  msEggPending = days;
+  msEggPending = eggKey;
   setTimeout(tryShowMilestoneEgg, 0);
 }
 
@@ -1992,6 +2023,30 @@ const MILESTONE_EGGS = {
     fx: 'ember',
     signTag: '收剑',
     signPick: '技巧'
+  },
+  /* 新年彩蛋：没有背景视频，用 Canvas 烟花铺场；年份在展示时实时计算 */
+  nyEve: {
+    eyebrow: '跨年夜 · {y} 见',
+    title: '旧岁将尽 · 新章待启',
+    sub: '大肥鱼陪你守岁，等零点一过，又是崭新的一页。',
+    seal: '跨',
+    button: '收下这份期待',
+    tone: '#e8b45f',
+    fx: 'firework',
+    unit: '年',
+    year: true,
+    yearOffset: 1
+  },
+  nyDay: {
+    eyebrow: '{y} · 新年好',
+    title: '岁序更新 · 万事胜意',
+    sub: '零点已过，新的一年正式开页，愿每一笔都算数。',
+    seal: '新',
+    button: '收下这份新年好运',
+    tone: '#e8b45f',
+    fx: 'firework',
+    unit: '年',
+    year: true
   }
 };
 let msEggPending = null;
@@ -1999,7 +2054,7 @@ let msEggAutoKey = '';
 let msEggResetHold = '';
 let msEggFullscreen = false;
 let msEggFxRaf = 0;
-let msEggDays = 0;
+let msEggKey = '';
 let msEggStage = 'idle';
 let msEggGuardTimer = null;
 /* 彩蛋背景视频：加载成功用视频，失败时回退到 Canvas 粒子 */
@@ -2010,13 +2065,27 @@ const MS_EGG_VIDEO = {
   30: 'assets/ms/ms-30.mp4'
 };
 
+/* 新年彩蛋优先用用户在设置里添加的视频，没有时回退内置视频 / Canvas 烟花 */
+function msEggVideoSrc(key) {
+  if (isNewYearEggKey(key)) {
+    const item = state.eggVideos && state.eggVideos[key];
+    if (item && item.exists && item.url) return item.url;
+  }
+  return MS_EGG_VIDEO[key] || '';
+}
+
 /* 准备背景视频：只显示首帧，等用户点击后再播放 */
-function setupMsEggVideo(el, days) {
+function setupMsEggVideo(el, key) {
   const video = $('msEggVideo');
   if (!video) return;
   el.removeAttribute('data-video');
-  const src = MS_EGG_VIDEO[days];
-  if (!src) return;
+  const src = msEggVideoSrc(key);
+  if (!src) {
+    // 新年彩蛋没有背景视频：清掉上一段视频，避免误播
+    video.removeAttribute('src');
+    try { video.load(); } catch (e) { /* 忽略 */ }
+    return;
+  }
   // 先把已有的首帧状态记下来：跳回 0 秒会让 readyState 短暂下降
   const hadFrame = video.readyState >= 2 || video.videoWidth > 0;
   video.onplaying = () => {
@@ -2035,7 +2104,7 @@ function setupMsEggVideo(el, days) {
   video.onerror = () => {
     el.removeAttribute('data-video');
     if (msEggStage === 'card') {
-      const meta = MILESTONE_EGGS[msEggDays];
+      const meta = MILESTONE_EGGS[msEggKey];
       if (meta) msEggStartFx(meta.fx, meta.tone);
     } else {
       showMsEggCard();
@@ -2055,6 +2124,11 @@ function setupMsEggVideo(el, days) {
 function playMsEggVideo() {
   const el = $('msEgg');
   if (!el || el.hidden || msEggStage !== 'ready') return;
+  if (!msEggVideoSrc(msEggKey)) {
+    // 新年彩蛋没有视频，直接进入卡片与烟花
+    showMsEggCard();
+    return;
+  }
   const video = $('msEggVideo');
   msEggStage = 'playing';
   el.setAttribute('data-stage', 'playing');
@@ -2076,9 +2150,13 @@ function playMsEggVideo() {
   const p = video.play();
   if (p && p.catch) p.catch(() => showMsEggCard());
   clearTimeout(msEggGuardTimer);
-  msEggGuardTimer = setTimeout(() => {
-    if (msEggStage === 'playing') showMsEggCard();
-  }, 15000);
+  // 用户视频完全以 onended 为准，不设自动兜底；内置 10 秒视频保留 15 秒保护
+  const userVideo = isNewYearEggKey(msEggKey) && !!(state.eggVideos && state.eggVideos[msEggKey] && state.eggVideos[msEggKey].exists);
+  if (!userVideo) {
+    msEggGuardTimer = setTimeout(() => {
+      if (msEggStage === 'playing') showMsEggCard();
+    }, 15000);
+  }
 }
 
 /* 彩蛋先用全屏展示，播放结束或关闭后恢复原来的窗口 */
@@ -2124,7 +2202,7 @@ function msEggStopFx() {
   if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
 
-/* 彩蛋粒子：200 天星光、100 天金瓣、30 天余烬 */
+/* 彩蛋粒子：200 天星光、100 天金瓣、30 天余烬、新年烟花 */
 function msEggStartFx(kind, tone) {
   msEggStopFx();
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -2145,7 +2223,7 @@ function msEggStartFx(kind, tone) {
   const W = () => canvas.width / dpr;
   const H = () => canvas.height / dpr;
   const rand = (a, b) => a + Math.random() * (b - a);
-  const count = kind === 'petal' ? 34 : (kind === 'ember' ? 44 : 58);
+  const count = kind === 'firework' ? 0 : (kind === 'petal' ? 34 : (kind === 'ember' ? 44 : 58));
   const parts = [];
   for (let i = 0; i < count; i++) {
     parts.push({
@@ -2160,6 +2238,29 @@ function msEggStartFx(kind, tone) {
       ph: rand(0, Math.PI * 2)
     });
   }
+  /* 新年烟花：随机在画面上方炸开，火星带轻微重力下落 */
+  const sparks = [];
+  let nextBurst = 0;
+  const burstColors = kind === 'firework' ? [tone, '#ffb27a', '#9fc0ff', '#f7e6b0'] : [];
+  const spawnBurst = () => {
+    const x = rand(W() * 0.16, W() * 0.84);
+    const y = rand(H() * 0.16, H() * 0.48);
+    const color = burstColors[Math.floor(Math.random() * burstColors.length)];
+    const n = 34 + Math.floor(Math.random() * 22);
+    for (let i = 0; i < n; i++) {
+      const ang = (Math.PI * 2 * i) / n + rand(-0.1, 0.1);
+      const spd = rand(1.1, 3.2);
+      sparks.push({
+        x, y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        life: rand(0.9, 1.5),
+        age: 0,
+        r: rand(1.2, 2.4),
+        color
+      });
+    }
+  };
   let shoot = null;
   let last = performance.now();
   const draw = (now) => {
@@ -2203,6 +2304,41 @@ function msEggStartFx(kind, tone) {
         ctx.fill();
       }
     }
+    if (kind === 'firework') {
+      if (now >= nextBurst) {
+        spawnBurst();
+        if (Math.random() < 0.45) spawnBurst();
+        nextBurst = now + rand(420, 820);
+      }
+      ctx.lineCap = 'round';
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const s = sparks[i];
+        s.age += dt / 60;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.vy += 0.04 * dt;
+        s.vx *= 0.988;
+        s.vy *= 0.988;
+        const left = 1 - s.age / s.life;
+        if (left <= 0) {
+          sparks.splice(i, 1);
+          continue;
+        }
+        const alpha = Math.max(0, Math.min(1, left)) * 0.95;
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = s.color;
+        // 火星带一小段尾迹，比单个圆点更像烟花
+        ctx.lineWidth = s.r * (0.5 + left * 0.6);
+        ctx.beginPath();
+        ctx.moveTo(s.x - s.vx * 2.6, s.y - s.vy * 2.6);
+        ctx.lineTo(s.x, s.y);
+        ctx.stroke();
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r * (0.45 + left * 0.55), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     if (kind === 'star') {
       if (!shoot && Math.random() < 0.009) {
         shoot = {
@@ -2237,22 +2373,25 @@ function msEggStartFx(kind, tone) {
 }
 
 /* preview=true 用于测试面板预览（只影响日志）；autoplay=true 点击按钮后直接播放 */
-function showMilestoneEgg(days, preview, autoplay) {
-  const meta = MILESTONE_EGGS[days];
+function showMilestoneEgg(key, preview, autoplay) {
+  const meta = MILESTONE_EGGS[key];
   const el = $('msEgg');
   if (!meta || !el) return;
   msEggPending = null;
   const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  msEggDays = days;
+  const year = meta.year ? new Date().getFullYear() + (meta.yearOffset || 0) : 0;
+  const hasVideo = !!msEggVideoSrc(key);
+  msEggKey = key;
   msEggStage = 'ready';
   clearTimeout(msEggGuardTimer);
   el.classList.remove('is-settled');
   el.setAttribute('data-stage', 'ready');
-  $('msEggEyebrow').textContent = meta.eyebrow;
-  $('msEggSub').textContent = meta.sub;
+  $('msEggEyebrow').textContent = meta.eyebrow.replace('{y}', String(year));
+  $('msEggSub').textContent = meta.sub.replace('{y}', String(year));
   $('msEggStars').hidden = !meta.stars;
   $('msEggSeal').textContent = meta.seal;
   $('btnMsEggClose').textContent = meta.button;
+  $('msEggNumUnit').textContent = meta.unit || '天';
   // 标题等卡片阶段再逐字出现
   $('msEggTitle').innerHTML = '';
   $('msEggNum').textContent = '0';
@@ -2264,18 +2403,28 @@ function showMilestoneEgg(days, preview, autoplay) {
     arc.style.stroke = meta.tone;
   }
   el.setAttribute('data-fx', meta.fx);
-  setupMsEggVideo(el, days);
+  $('msEggHintText').textContent = hasVideo ? '点击任意位置 · 播放动画' : '点击任意位置 · 点亮新年';
+  $('btnMsEggSkip').hidden = !hasVideo;
+  setupMsEggVideo(el, key);
   el.hidden = false;
   requestAnimationFrame(() => el.classList.add('show'));
+  // 没有视频的新年彩蛋直接用烟花铺场
+  if (!hasVideo && !reduce) msEggStartFx(meta.fx, meta.tone);
   if (reduce) showMsEggCard();
   else if (autoplay) playMsEggVideo();
-  bridge.log('MILESTONE_EGG', { days, targetDate: state.targetDate, preview: !!preview });
+  bridge.log('MILESTONE_EGG', { key, year: year || undefined, targetDate: state.targetDate, preview: !!preview });
+}
+
+/* 环形里的数字：倒计时彩蛋是剩余天数，新年彩蛋是即将到来的年份 */
+function msEggNumValue(meta, key) {
+  if (meta.year) return new Date().getFullYear() + (meta.yearOffset || 0);
+  return Number(key) || 0;
 }
 
 /* 视频播完（或点击跳过）后弹出里程碑卡片 */
 function showMsEggCard() {
   const el = $('msEgg');
-  const meta = MILESTONE_EGGS[msEggDays];
+  const meta = MILESTONE_EGGS[msEggKey];
   if (!el || el.hidden || !meta || msEggStage === 'card') return;
   msEggStage = 'card';
   clearTimeout(msEggGuardTimer);
@@ -2299,7 +2448,7 @@ function showMsEggCard() {
       GkSound.playEggReveal();
     } catch (e) { /* 忽略音效失败 */ }
   }
-  if (!reduce && el.getAttribute('data-video') !== 'on') {
+  if (!reduce && el.getAttribute('data-video') !== 'on' && !msEggFxRaf) {
     msEggStartFx(meta.fx, meta.tone);
   }
   const titleEl = $('msEggTitle');
@@ -2314,10 +2463,10 @@ function showMsEggCard() {
     requestAnimationFrame(() => { arc.style.strokeDashoffset = '0'; });
   }
   if (reduce) {
-    numEl.textContent = String(msEggDays);
+    numEl.textContent = String(msEggNumValue(meta, msEggKey));
     return;
   }
-  const target = msEggDays;
+  const target = msEggNumValue(meta, msEggKey);
   const t0 = performance.now();
   const tickNum = (ts) => {
     if (el.hidden || msEggStage !== 'card') return;
@@ -3022,6 +3171,48 @@ async function checkUpdates(silent) {
   }
 }
 
+/* ---------------- 彩蛋视频设置 ---------------- */
+const EGG_VIDEO_LABELS = { nyEve: '跨年夜', nyDay: '元旦' };
+
+function renderEggVideos() {
+  const map = {
+    nyEve: { name: 'eggEveName', tag: 'eggEveTag' },
+    nyDay: { name: 'eggDayName', tag: 'eggDayTag' }
+  };
+  Object.keys(map).forEach((key) => {
+    const item = state.eggVideos && state.eggVideos[key] ? state.eggVideos[key] : null;
+    const nameEl = $(map[key].name);
+    const tagEl = $(map[key].tag);
+    if (nameEl) {
+      nameEl.textContent = item && item.exists ? item.name : '未选择视频';
+      nameEl.title = item && item.exists ? item.name : '';
+    }
+    if (tagEl) {
+      tagEl.textContent = item && item.exists ? '已添加' : '未添加';
+      tagEl.classList.toggle('is-custom', !!(item && item.exists));
+    }
+  });
+}
+
+async function pickEggVideo(key) {
+  if (!bridge.pickEggVideo) return toast('当前版本不支持导入彩蛋视频');
+  const res = await bridge.pickEggVideo(key);
+  if (res && res.canceled) return;
+  if (!res || !res.ok) return toast((res && res.error) || '选择视频失败');
+  state.eggVideos = res.videos || state.eggVideos;
+  renderEggVideos();
+  toast(EGG_VIDEO_LABELS[key] + '彩蛋视频已更新');
+}
+
+async function clearEggVideo(key) {
+  if (!bridge.clearEggVideo) return;
+  const res = await bridge.clearEggVideo(key);
+  if (!res || !res.ok) return toast((res && res.error) || '清除失败');
+  state.eggVideos = res.videos || state.eggVideos;
+  renderEggVideos();
+  toast('已清除' + EGG_VIDEO_LABELS[key] + '彩蛋视频');
+}
+
 function openSettings() {
   $('inputTarget').value = state.targetDate;
   setAutoLaunchUI(state.autoLaunch);
@@ -3035,6 +3226,7 @@ function openSettings() {
   $('scaleLabel').textContent = Math.round(state.petScale * 100) + '%';
   renderSkinGrid();
   renderSubjectGrid();
+  renderEggVideos();
   renderAiPanel();
   syncNewsAutoUI();
   loadAiConfig();
@@ -5544,28 +5736,24 @@ function bindEvents() {
   $('termModal').querySelector('.modal__backdrop').addEventListener('click', closeTermModal);
   $('btnMsEggClose').addEventListener('click', closeMilestoneEgg);
   $('btnDayEgg').addEventListener('click', () => {
-    const raw = $('btnDayEgg').dataset.eggDay;
-    if (raw === '' || raw == null) return;
-    const days = Number(raw);
-    if (Number.isNaN(days)) return;
+    const eggKey = $('btnDayEgg').dataset.eggDay;
+    if (!eggKey) return;
     // 手动打开也视为当天已看过，避免关闭后自动补弹
-    try { localStorage.setItem('gk-egg-auto-' + days + '-' + state.targetDate, '1'); } catch (e) { /* 忽略 */ }
-    if (msEggPending === days) msEggPending = null;
+    try { localStorage.setItem(eggStorageKey(eggKey), '1'); } catch (e) { /* 忽略 */ }
+    if (msEggPending === eggKey) msEggPending = null;
     msEggAutoKey = '';
-    enterEggFullscreen().then(() => showMilestoneEgg(days, true, true));
+    enterEggFullscreen().then(() => showMilestoneEgg(eggKey, true, true));
   });
   /* 重置当天彩蛋记录：下次打开程序时像第一次一样自动全屏播放 */
   $('btnEggReset').addEventListener('click', () => {
-    const raw = $('btnEggReset').dataset.eggDay;
-    if (raw === '' || raw == null) return;
-    const days = Number(raw);
-    if (Number.isNaN(days)) return;
-    const key = 'gk-egg-auto-' + days + '-' + state.targetDate;
+    const eggKey = $('btnEggReset').dataset.eggDay;
+    if (!eggKey) return;
+    const key = eggStorageKey(eggKey);
     try { localStorage.removeItem(key); } catch (e) { /* 忽略 */ }
     msEggResetHold = key;
     if (msEggAutoKey === key) msEggAutoKey = '';
-    if (msEggPending === days) msEggPending = null;
-    bridge.log('MILESTONE_EGG_RESET', { days, targetDate: state.targetDate });
+    if (msEggPending === eggKey) msEggPending = null;
+    bridge.log('MILESTONE_EGG_RESET', { key: eggKey, targetDate: state.targetDate });
     toast('彩蛋已重置 · 下次打开程序会再次播放');
   });
   /* 彩蛋：准备阶段点任意位置播放视频，卡片阶段点空白处关闭 */
@@ -6263,6 +6451,10 @@ function bindEvents() {
     return true;
   };
   renderBackup();
+  $('btnEggEvePick').addEventListener('click', () => pickEggVideo('nyEve'));
+  $('btnEggEveClear').addEventListener('click', () => clearEggVideo('nyEve'));
+  $('btnEggDayPick').addEventListener('click', () => pickEggVideo('nyDay'));
+  $('btnEggDayClear').addEventListener('click', () => clearEggVideo('nyDay'));
   $('btnBackupDirPick').addEventListener('click', async () => {
     const res = await bridge.pickBackupDir();
     if (res && res.canceled) return;

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self';" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' file:; font-src 'self';" />
 <title>高考倒计时</title>
 <link rel="stylesheet" href="styles.css" />
 <link rel="stylesheet" href="vendor/katex/katex.min.css" />
@@ -642,6 +642,33 @@
         </section>
 
         <section class="setting">
+          <label class="setting__label">彩蛋视频</label>
+          <p class="hint">添加自己的视频：12-31 跨年夜与 01-01 元旦当天播放，视频播完后再弹出彩蛋卡片；未添加时使用内置烟花。</p>
+          <div class="backup-path egg-video">
+            <div class="backup-path__head">
+              <b>跨年夜 · 12-31</b>
+              <span class="backup-path__tag" id="eggEveTag">未添加</span>
+            </div>
+            <p class="backup-path__value" id="eggEveName" title="">未选择视频</p>
+            <div class="backup-path__actions">
+              <button class="btn-ghost" id="btnEggEvePick">选择视频</button>
+              <button class="btn-ghost" id="btnEggEveClear">清除</button>
+            </div>
+          </div>
+          <div class="backup-path egg-video">
+            <div class="backup-path__head">
+              <b>元旦 · 01-01</b>
+              <span class="backup-path__tag" id="eggDayTag">未添加</span>
+            </div>
+            <p class="backup-path__value" id="eggDayName" title="">未选择视频</p>
+            <div class="backup-path__actions">
+              <button class="btn-ghost" id="btnEggDayPick">选择视频</button>
+              <button class="btn-ghost" id="btnEggDayClear">清除</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="setting">
           <label class="setting__label">AI 知识助手 <span class="setting__value" id="aiStatusLabel">未配置</span></label>
           <div class="ai-row" id="aiRow" role="button" tabindex="0" title="点击配置模型与 API Key">
             <span class="ai-row__dot" id="aiRowDot" data-state="off"></span>
@@ -887,7 +914,7 @@
     <video class="ms-egg__video" id="msEggVideo" muted playsinline preload="auto"></video>
     <canvas class="ms-egg__fx" id="msEggFx"></canvas>
     <div class="ms-egg__halo"></div>
-    <p class="ms-egg__hint" id="msEggHint"><i></i>点击任意位置 · 播放动画</p>
+    <p class="ms-egg__hint" id="msEggHint"><i></i><span id="msEggHintText">点击任意位置 · 播放动画</span></p>
     <button class="ms-egg__skip" id="btnMsEggSkip">跳过动画</button>
     <div class="ms-egg__card" id="msEggCard">
       <div class="ms-egg__ring">
@@ -895,7 +922,7 @@
           <circle class="ms-egg__ring-track" cx="66" cy="66" r="58"></circle>
           <circle class="ms-egg__ring-arc" id="msEggArc" cx="66" cy="66" r="58"></circle>
         </svg>
-        <div class="ms-egg__num"><b id="msEggNum">0</b><span>天</span></div>
+        <div class="ms-egg__num"><b id="msEggNum">0</b><span id="msEggNumUnit">天</span></div>
       </div>
       <p class="ms-egg__eyebrow" id="msEggEyebrow">倒计时</p>
       <h2 class="ms-egg__title" id="msEggTitle"></h2>

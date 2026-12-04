@@ -21,6 +21,9 @@ try { MAMMOTH = require('mammoth'); } catch { /* 缺少解析组件时不能读�
 /* 测试可用 GK_APPDATA_DIR 指向临时目录，避免读写用户真实数据 */
 const USER_DIR = path.join(process.env.GK_APPDATA_DIR || app.getPath('appData'), 'GaokaoCountdown');
 const STORE_FILE = path.join(USER_DIR, 'store.json');
+/* 用户自己添加的跨年夜 / 元旦彩蛋视频：复制到数据目录，避免原文件被移动后播不出来 */
+const EGG_VIDEO_DIR = path.join(USER_DIR, 'egg-videos');
+const EGG_VIDEO_KEYS = ['nyEve', 'nyDay'];
 /* 免密票据：由 tools/admin-unlock.js 写入，过期自动失效 */
 const ADMIN_TICKET_FILE = path.join(USER_DIR, 'admin-unlock.json');
 /* 免密权重额度：一天只允许改一名学生的权重（非VIP限制） */
@@ -143,11 +146,32 @@ function bankNormalizePayload(raw, subject) {
   const choice = choiceIn.map((item, i) => {
     const out = base(item, i, 'c');
     const o = Array.isArray(item.o) ? item.o.map((x) => bankCleanText(x, 200)) : [];
-    if (o.length !== 4 || o.some((x) => !x)) throw new Error('选择题第 ' + (i + 1) + ' 条需要 4 个选项');
+    let oimgs = [[], [], [], []];
+    if (item.oimgs != null) {
+      if (!Array.isArray(item.oimgs) || item.oimgs.length !== 4) {
+        throw new Error('选择题第 ' + (i + 1) + ' 条 oimgs 需为 4 组数组');
+      }
+      let total = 0;
+      oimgs = item.oimgs.map((group, oi) => {
+        if (!Array.isArray(group)) throw new Error('选择题第 ' + (i + 1) + ' 条 oimgs 第 ' + (oi + 1) + ' 组需为数组');
+        if (group.length > 4) throw new Error('选择题第 ' + (i + 1) + ' 条选项 ' + 'ABCD'[oi] + ' 最多 4 张图');
+        total += group.length;
+        return group.map((value) => {
+          const rel = bankImageRel(value);
+          if (!rel) throw new Error('选择题第 ' + (i + 1) + ' 条 oimgs 需为相对路径的 png / jpg / webp / gif / bmp');
+          return rel;
+        });
+      });
+      if (total > 16) throw new Error('选择题第 ' + (i + 1) + ' 条选项配图合计最多 16 张');
+    }
+    if (o.length !== 4 || o.some((x, oi) => !x && !oimgs[oi].length)) {
+      throw new Error('选择题第 ' + (i + 1) + ' 条需要 4 个选项（文字或选项图）');
+    }
     const a = Number(item.a);
     if (!Number.isInteger(a) || a < 0 || a > 3) throw new Error('选择题第 ' + (i + 1) + ' 条 a 需为 0-3');
     out.o = o;
     out.a = a;
+    if (oimgs.some((group) => group.length)) out.oimgs = oimgs;
     return out;
   });
   return { schema: 1, subject, version, updatedAt: bankCleanText(raw.updatedAt, 32), judge, choice };
@@ -251,17 +275,29 @@ function bankAttachImages(data, subject) {
   const root = path.join(bankDir(), subject);
   data.judge.concat(data.choice).forEach((item) => {
     const rels = Array.isArray(item.imgs) && item.imgs.length ? item.imgs : (item.img ? [item.img] : []);
-    if (!rels.length) return;
-    item.imgsData = rels.map((rel) => {
-      try {
-        const uri = bankImageDataUri(path.join(root, ...rel.split('/')));
-        return { rel, data: uri, missing: !uri };
-      } catch (e) {
-        return { rel, data: '', missing: true };
-      }
-    });
-    item.imgData = item.imgsData[0].data || '';
-    if (!item.imgData) item.imgMissing = true;
+    if (rels.length) {
+      item.imgsData = rels.map((rel) => {
+        try {
+          const uri = bankImageDataUri(path.join(root, ...rel.split('/')));
+          return { rel, data: uri, missing: !uri };
+        } catch (e) {
+          return { rel, data: '', missing: true };
+        }
+      });
+      item.imgData = item.imgsData[0].data || '';
+      if (!item.imgData) item.imgMissing = true;
+    }
+    const groups = Array.isArray(item.oimgs) ? item.oimgs : [];
+    if (groups.some((group) => Array.isArray(group) && group.length)) {
+      item.oimgsData = groups.map((group) => (Array.isArray(group) ? group : []).map((rel) => {
+        try {
+          const uri = bankImageDataUri(path.join(root, ...rel.split('/')));
+          return { rel, data: uri, missing: !uri };
+        } catch (e) {
+          return { rel, data: '', missing: true };
+        }
+      }));
+    }
   });
   return data;
 }
@@ -503,6 +539,8 @@ const STORE_DEFAULTS = {
   backupAuto: true,
   lastBackupDate: '',
   backupDir: '',
+  /* 跨年夜 / 元旦彩蛋视频：{ nyEve: { file, name }, nyDay: { file, name } } */
+  eggVideos: null,
   classroom: null,
   aiEnabled: true,
   aiProvider: 'kilo',
@@ -1021,6 +1059,46 @@ function normalizeEvents(input) {
     return { id: typeof e.id === 'string' && e.id ? e.id : uid('e'), name, date };
   }).filter(Boolean).slice(0, 30);
 }
+/* 彩蛋视频：只保存 egg-videos 目录内的文件名，避免把任意路径写进配置 */
+function normalizeEggVideos(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const out = { nyEve: { file: '', name: '' }, nyDay: { file: '', name: '' } };
+  for (const key of EGG_VIDEO_KEYS) {
+    const item = src[key];
+    if (!item || typeof item !== 'object') continue;
+    const file = typeof item.file === 'string' ? item.file : '';
+    if (!file || path.basename(file) !== file) continue;
+    out[key] = {
+      file,
+      name: typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 120) : file
+    };
+  }
+  return out;
+}
+function eggVideosPayload() {
+  const out = {};
+  for (const key of EGG_VIDEO_KEYS) {
+    const item = store.eggVideos && store.eggVideos[key] ? store.eggVideos[key] : null;
+    let url = '';
+    let exists = false;
+    if (item && item.file) {
+      const file = path.join(EGG_VIDEO_DIR, item.file);
+      try {
+        if (fs.existsSync(file)) {
+          exists = true;
+          url = pathToFileURL(file).href;
+        }
+      } catch { /* 忽略 */ }
+    }
+    out[key] = {
+      file: item && item.file ? item.file : '',
+      name: item && item.name ? item.name : '',
+      url,
+      exists
+    };
+  }
+  return out;
+}
 const BACKUP_HINT_FILE = path.join(USER_DIR, 'install-backup-path.txt');
 function defaultBackupDir() {
   return path.join(USER_DIR, 'backups');
@@ -1310,6 +1388,7 @@ function loadStore() {
     merged.backupAuto = merged.backupAuto !== false;
     merged.lastBackupDate = typeof data.lastBackupDate === 'string' ? data.lastBackupDate : '';
     merged.backupDir = typeof data.backupDir === 'string' ? data.backupDir.trim().slice(0, 200) : '';
+    merged.eggVideos = normalizeEggVideos(data.eggVideos);
     // 安装向导里选过备份位置时，首次启动采用（用户之后可在设置里改）
     if (!merged.backupDir) merged.backupDir = consumeInstallBackupHint();
     // 更新源固定为项目仓库，避免旧配置残留
@@ -1378,6 +1457,7 @@ function loadStore() {
     } catch { /* 忽略备份失败 */ }
     const fresh = Object.assign({}, STORE_DEFAULTS);
     fresh.classroom = defaultClassroom();
+    fresh.eggVideos = normalizeEggVideos(null);
     return fresh;
   }
 }
@@ -1461,6 +1541,8 @@ const LOG_LABELS = {
   TIMER_DONE: '课堂计时结束',
   TIMER_BG: '更换计时背景',
   TIMER_BG_DEL: '删除计时背景',
+  EGG_VIDEO: '更换彩蛋视频',
+  EGG_VIDEO_CLEAR: '清除彩蛋视频',
   SHORTCUT_FAIL: '全局快捷键注册失败',
   RENDER_GONE: '界面进程异常退出',
   RENDER_RECOVER: '界面进程已重新加载',
@@ -5048,6 +5130,7 @@ function wireIpc() {
       backupCustom: bdir.custom,
       backupFallback: bdir.fallback,
       backupDefaultPath: bdir.defaultDir,
+      eggVideos: eggVideosPayload(),
       aiEnabled: store.aiEnabled !== false,
       aiProvider: store.aiProvider,
       aiProviderName: aiProviderOf(store).name,
@@ -5367,6 +5450,49 @@ function wireIpc() {
     } catch (e) {
       return { ok: false, error: e.message };
     }
+  });
+
+  /* 跨年夜 / 元旦彩蛋视频：选择、清除、读取；文件复制到数据目录，避免原文件移动后失效 */
+  ipcMain.handle('egg:pick-video', async (_e, key) => {
+    if (!EGG_VIDEO_KEYS.includes(key)) return { ok: false, error: '未知的彩蛋类型' };
+    if (!win || win.isDestroyed()) return { ok: false, error: '窗口不可用' };
+    const res = await dialog.showOpenDialog(win, {
+      title: key === 'nyEve' ? '选择跨年夜彩蛋视频' : '选择元旦彩蛋视频',
+      properties: ['openFile'],
+      filters: [{ name: '视频', extensions: ['mp4', 'webm'] }]
+    });
+    if (res.canceled || !res.filePaths.length) return { ok: false, canceled: true };
+    const src = res.filePaths[0];
+    const ext = path.extname(src).toLowerCase();
+    if (!['.mp4', '.webm'].includes(ext)) return { ok: false, error: '请选择 mp4 或 webm 视频' };
+    try {
+      fs.mkdirSync(EGG_VIDEO_DIR, { recursive: true });
+      const file = key + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + ext;
+      fs.copyFileSync(src, path.join(EGG_VIDEO_DIR, file));
+      // 新文件复制成功后再删旧文件，复制失败时不会把原来的视频弄丢
+      const old = store.eggVideos && store.eggVideos[key];
+      if (old && old.file && old.file !== file) {
+        try { fs.unlinkSync(path.join(EGG_VIDEO_DIR, old.file)); } catch { /* 旧文件可能已不存在 */ }
+      }
+      store.eggVideos[key] = { file, name: path.basename(src).slice(0, 120) };
+      saveStore();
+      appendLog('EGG_VIDEO', { key, size: fs.statSync(path.join(EGG_VIDEO_DIR, file)).size });
+      return { ok: true, videos: eggVideosPayload() };
+    } catch (e) {
+      return { ok: false, error: '复制视频失败：' + e.message };
+    }
+  });
+
+  ipcMain.handle('egg:clear-video', (_e, key) => {
+    if (!EGG_VIDEO_KEYS.includes(key)) return { ok: false, error: '未知的彩蛋类型' };
+    const old = store.eggVideos && store.eggVideos[key];
+    if (old && old.file) {
+      try { fs.unlinkSync(path.join(EGG_VIDEO_DIR, old.file)); } catch { /* 旧文件可能已不存在 */ }
+    }
+    store.eggVideos[key] = { file: '', name: '' };
+    saveStore();
+    appendLog('EGG_VIDEO_CLEAR', { key });
+    return { ok: true, videos: eggVideosPayload() };
   });
 
   /* 删除已导入的计时背景：仅允许删除数据目录 timer-bg 内的文件 */
@@ -6271,7 +6397,8 @@ function wireIpc() {
         if (prev) {
           prev.judge.concat(prev.choice).forEach((x) => {
             prevIds.add(x.id);
-            prevImg.set(x.id, (x.imgs || (x.img ? [x.img] : [])).join('|'));
+            prevImg.set(x.id, (x.imgs || (x.img ? [x.img] : [])).join('|')
+              + '#' + (x.oimgs || []).map((g) => g.join(',')).join('|'));
           });
         }
         let added = 0;
@@ -6288,9 +6415,11 @@ function wireIpc() {
         const base = url.slice(0, url.lastIndexOf('/') + 1);
         const need = [];
         data.judge.concat(data.choice).forEach((x) => {
-          const sig = (x.imgs || (x.img ? [x.img] : [])).join('|');
-          if (!sig) return;
-          x.imgs.forEach((rel) => {
+          const optRels = (x.oimgs || []).flat();
+          const sig = (x.imgs || (x.img ? [x.img] : [])).join('|') + '#' + (x.oimgs || []).map((g) => g.join(',')).join('|');
+          const rels = (x.imgs || []).concat(optRels);
+          if (!rels.length) return;
+          rels.forEach((rel) => {
             const target = path.join(dir, subject, ...rel.split('/'));
             if (!prevIds.has(x.id) || prevImg.get(x.id) !== sig || !fs.existsSync(target)) need.push(rel);
           });

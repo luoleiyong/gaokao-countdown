@@ -461,6 +461,8 @@ function applyExternalBanks(banks) {
         imgs: Array.isArray(item.imgs) ? item.imgs.slice() : (item.img ? [item.img] : []),
         imgsData: Array.isArray(item.imgsData) ? item.imgsData.slice() : [],
         imgsMissing: !!item.imgMissing,
+        oimgs: Array.isArray(item.oimgs) ? item.oimgs.slice() : [],
+        oimgsData: Array.isArray(item.oimgsData) ? item.oimgsData.slice() : [],
         f: item.f || ''
       });
     });
@@ -1438,7 +1440,26 @@ function renderChoiceOptions(q) {
     const letter = document.createElement('i');
     letter.textContent = String.fromCharCode(65 + i);
     const span = document.createElement('span');
+    span.className = 'k-choice-option__body';
     span.innerHTML = kRichText(text);
+    const optImgs = Array.isArray(q.oimgsData) && Array.isArray(q.oimgsData[i]) ? q.oimgsData[i] : [];
+    if (optImgs.length) {
+      const wrap = document.createElement('span');
+      wrap.className = 'k-choice-option__imgs';
+      optImgs.forEach((entry) => {
+        if (entry && entry.data) {
+          const img = document.createElement('img');
+          img.src = entry.data;
+          img.alt = '选项配图';
+          wrap.appendChild(img);
+        } else {
+          const miss = document.createElement('em');
+          miss.textContent = '选项配图缺失';
+          wrap.appendChild(miss);
+        }
+      });
+      span.appendChild(wrap);
+    }
     btn.appendChild(letter);
     btn.appendChild(span);
     box.appendChild(btn);

@@ -752,6 +752,7 @@ body[data-skin="bamboo"] .ai-select option{background:#fffaf0;color:#3a2e1f}
 .backup-path__actions{display:flex;gap:8px}
 .backup-path__actions .btn-ghost{flex:1;padding:7px 6px;font-size:11.5px;letter-spacing:.06em;text-align:center}
 .backup-path__hint{margin:9px 0 0;font-size:10px;line-height:1.55;color:var(--faint);opacity:.75}
+.egg-video + .egg-video{margin-top:10px}
 
 /* 更新已下载弹窗 */
 .modal__box.update-ready-box{
@@ -2056,6 +2057,12 @@ body[data-skin="bamboo"] .logs{background:rgba(255,255,255,.55);color:var(--dim)
     radial-gradient(circle at 50% 52%, rgba(255,170,120,.18), transparent 54%),
     radial-gradient(circle at 50% 46%, rgba(217,182,74,.12), transparent 74%),
     rgba(14,9,7,.86);
+}
+.ms-egg[data-fx="firework"] .ms-egg__halo{
+  background:
+    radial-gradient(circle at 50% 78%, rgba(255,186,110,.2), transparent 60%),
+    radial-gradient(circle at 50% 36%, rgba(140,170,255,.14), transparent 64%),
+    rgba(8,10,14,.84);
 }
 .ms-egg__halo::before{
   content:"";position:absolute;inset:-40%;

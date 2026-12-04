@@ -55,6 +55,24 @@ function checkImage(item, tag, folder) {
     }
   });
 }
+function checkOptionImages(item, tag, folder) {
+  if (item.oimgs == null) return;
+  if (!Array.isArray(item.oimgs) || item.oimgs.length !== 4) throw new Error(tag + ' oimgs 需为 4 组数组');
+  let total = 0;
+  item.oimgs.forEach((group, oi) => {
+    if (!Array.isArray(group)) throw new Error(tag + ' oimgs 第 ' + (oi + 1) + ' 组需为数组');
+    if (group.length > 4) throw new Error(tag + ' 选项 ' + 'ABCD'[oi] + ' 配图最多 4 张');
+    total += group.length;
+    group.forEach((value) => {
+      const rel = imageRel(value);
+      if (!rel) throw new Error(tag + ' oimgs 需为相对路径的 png / jpg / webp / gif / bmp');
+      if (!fs.existsSync(path.join(ROOT, folder, ...rel.split('/')))) {
+        throw new Error(tag + ' 缺少选项配图文件：' + folder + '/' + rel);
+      }
+    });
+  });
+  if (total > 16) throw new Error(tag + ' 选项配图合计最多 16 张');
+}
 function validateBank(raw, subject, label) {
   if (!raw || typeof raw !== 'object') throw new Error(label + ' 不是对象');
   if (Number(raw.schema) !== 1) throw new Error(label + ' schema 需为 1');
@@ -83,8 +101,10 @@ function validateBank(raw, subject, label) {
     if (cids.has(id)) throw new Error(tag + ' id 重复');
     cids.add(id);
     if (text(item.q, 300).length < 4) throw new Error(tag + ' q 过短');
-    if (!Array.isArray(item.o) || item.o.length !== 4 || item.o.some((x) => !text(x, 200))) {
-      throw new Error(tag + ' 需要 4 个非空选项');
+    const optionImages = Array.isArray(item.oimgs) ? item.oimgs : [];
+    if (!Array.isArray(item.o) || item.o.length !== 4
+      || item.o.some((x, oi) => !text(x, 200) && !(Array.isArray(optionImages[oi]) && optionImages[oi].length))) {
+      throw new Error(tag + ' 需要 4 个选项（文字或选项图）');
     }
     if (!Number.isInteger(Number(item.a)) || Number(item.a) < 0 || Number(item.a) > 3) {
       throw new Error(tag + ' a 需为 0-3');
@@ -93,6 +113,7 @@ function validateBank(raw, subject, label) {
     if (text(item.h, 300).length < 3) throw new Error(tag + ' h 过短');
     if (![1, 2, 3].includes(Number(item.lv))) throw new Error(tag + ' lv 需为 1/2/3');
     checkImage(item, tag, label);
+    checkOptionImages(item, tag, label);
   });
   return {
     version: text(raw.version, 32) || '未标注',

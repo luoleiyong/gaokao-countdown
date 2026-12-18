@@ -184,7 +184,10 @@ const state = {
     current: null,
     answered: false,
     lv: 0,
-    hintOpen: false
+    hintOpen: false,
+    order: [],
+    answerPos: -1,
+    challenge: { active: false, total: 10, done: 0, right: 0, queue: [], finished: false }
   },
   /* AI 知识助手 */
   aiEnabled: false,
@@ -399,6 +402,7 @@ function choiceItemOf(subject, index) {
 
 /* ---------------- 外部题库：合并进判断 / 选择题 ---------------- */
 function applyExternalBanks(banks) {
+  cancelChoiceChallenge();
   for (let i = JUDGE_ALL.length - 1; i >= 0; i -= 1) {
     if (JUDGE_ALL[i].external) JUDGE_ALL.splice(i, 1);
   }
@@ -563,7 +567,6 @@ async function init() {
 
   $('kDraw').addEventListener('click', () => beginDraw(false));
   $('kDraw10').addEventListener('click', () => beginDraw(true));
-  $('kBack').addEventListener('click', () => bridge.closeKnowledge());
   bindAi();
   bindKConfirm();
 
@@ -593,6 +596,7 @@ async function init() {
       bridge.closeKnowledge();
     } else if (state.page === 'choice' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.target && /input|textarea|select/.test(e.target.tagName.toLowerCase())) return;
+      if (state.choice.challenge.finished && !$('cChallengeResult').hidden) return;
       const key = String(e.key || '').toLowerCase();
       if (!state.choice.answered) {
         let idx = -1;
@@ -1412,9 +1416,67 @@ function renderJudgeHistory() {
   });
 }
 /* ---------------- 选择题：展示与作答 ---------------- */
+const CHOICE_EMPTY_TITLE = '四个选项，选一个最合适的答案。';
+const CHOICE_EMPTY_SUB = '先选科目，再点「换一题」。答完会给出正确答案与解析。';
 function showChoiceEmpty(show) {
   $('cEmpty').hidden = !show;
   $('cCardWrap').hidden = show;
+}
+function setChoiceEmptyText(title, sub) {
+  const p = $('cEmpty').querySelector('p');
+  const span = $('cEmpty').querySelector('span');
+  if (p) p.textContent = title;
+  if (span) span.textContent = sub;
+}
+function updateChoiceChallengeInfo() {
+  const ch = state.choice.challenge;
+  const info = $('cChallengeInfo');
+  if (!info) return;
+  info.hidden = !ch.active;
+  if (ch.active) info.textContent = `挑战 ${ch.done} / ${ch.total}`;
+}
+function cancelChoiceChallenge() {
+  const ch = state.choice.challenge;
+  ch.active = false;
+  ch.finished = false;
+  ch.queue = [];
+  ch.done = 0;
+  ch.right = 0;
+  const result = $('cChallengeResult');
+  if (result) result.hidden = true;
+  updateChoiceChallengeInfo();
+}
+function startChoiceChallenge() {
+  const c = state.choice;
+  const pool = choicePool();
+  if (!pool.length) {
+    cancelChoiceChallenge();
+    c.current = null;
+    showChoiceEmpty(true);
+    setChoiceEmptyText('这个范围没有可挑战的题了。', '换个科目或难度，或点「重置记录」重新开始。');
+    updateChoiceStat();
+    return;
+  }
+  const total = Math.min(10, pool.length);
+  c.challenge = { active: true, total, done: 0, right: 0, queue: shuffleList(pool).slice(0, total), finished: false };
+  c.answered = false;
+  const result = $('cChallengeResult');
+  if (result) result.hidden = true;
+  updateChoiceChallengeInfo();
+  showChoiceQuestion(c.challenge.queue.shift());
+}
+function finishChoiceChallenge() {
+  const ch = state.choice.challenge;
+  ch.active = false;
+  ch.finished = true;
+  ch.queue = [];
+  const total = ch.total || 0;
+  const rate = total ? Math.round((ch.right * 100) / total) : 0;
+  $('cChallengeScore').textContent = `${ch.right} / ${total}`;
+  $('cChallengeRate').textContent = total ? `正确率 ${rate}%` : '正确率 —';
+  $('cChallengeResult').hidden = false;
+  $('cNext2').hidden = true;
+  updateChoiceChallengeInfo();
 }
 function setChoiceHintOpen(open) {
   state.choice.hintOpen = !!open;
@@ -1432,17 +1494,23 @@ function renderChoiceHint(q) {
 function renderChoiceOptions(q) {
   const box = $('cOptions');
   box.innerHTML = '';
-  q.o.forEach((text, i) => {
+  const c = state.choice;
+  const count = Array.isArray(q.o) ? q.o.length : 0;
+  const order = shuffleList(Array.from({ length: count }, (_, i) => i));
+  c.order = order;
+  c.answerPos = order.indexOf(q.a);
+  order.forEach((origIdx, pos) => {
+    const text = q.o[origIdx];
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'k-choice-option';
-    btn.dataset.idx = String(i);
+    btn.dataset.idx = String(pos);
     const letter = document.createElement('i');
-    letter.textContent = String.fromCharCode(65 + i);
+    letter.textContent = String.fromCharCode(65 + pos);
     const span = document.createElement('span');
     span.className = 'k-choice-option__body';
     span.innerHTML = kRichText(text);
-    const optImgs = Array.isArray(q.oimgsData) && Array.isArray(q.oimgsData[i]) ? q.oimgsData[i] : [];
+    const optImgs = Array.isArray(q.oimgsData) && Array.isArray(q.oimgsData[origIdx]) ? q.oimgsData[origIdx] : [];
     if (optImgs.length) {
       const wrap = document.createElement('span');
       wrap.className = 'k-choice-option__imgs';
@@ -1470,6 +1538,7 @@ function showChoiceQuestion(q) {
   c.current = q;
   c.answered = false;
   showChoiceEmpty(false);
+  setChoiceEmptyText(CHOICE_EMPTY_TITLE, CHOICE_EMPTY_SUB);
   const card = $('cCard');
   card.classList.remove('is-right', 'is-wrong', 'is-answered');
   $('cSubject').textContent = q.subjectName;
@@ -1481,6 +1550,7 @@ function showChoiceQuestion(q) {
   renderChoiceOptions(q);
   $('cAnswer').hidden = true;
   $('cNext2').hidden = true;
+  $('cNext2').textContent = '下 一 题';
   $('cCard').scrollTop = 0;
   updateChoiceStat();
 }
@@ -1499,23 +1569,33 @@ function pickChoice() {
   return list[Math.floor(Math.random() * list.length)];
 }
 function drawChoice() {
+  const c = state.choice;
+  const ch = c.challenge;
+  if (ch.active) {
+    if (!ch.queue.length) { finishChoiceChallenge(); return; }
+    showChoiceQuestion(ch.queue.shift());
+    return;
+  }
+  if (ch.finished) cancelChoiceChallenge();
   const q = pickChoice();
   if (q) {
     showChoiceQuestion(q);
     return;
   }
   showChoiceEmpty(true);
-  const p = $('cEmpty').querySelector('p');
-  const span = $('cEmpty').querySelector('span');
-  if (p) p.textContent = state.choice.lv ? '这个难度的选择题已经刷完了。' : '当前科目暂时没有选择题。';
-  if (span) span.textContent = state.choice.lv ? '换个难度，或点「重置记录」重新开始。' : '换个科目试试。';
+  setChoiceEmptyText(
+    state.choice.lv ? '这个难度的选择题已经刷完了。' : '当前科目暂时没有选择题。',
+    state.choice.lv ? '换个难度，或点「重置记录」重新开始。' : '换个科目试试。'
+  );
 }
 function answerChoice(idx) {
   const c = state.choice;
   const q = c.current;
   if (!q || c.answered) return;
+  const order = Array.isArray(c.order) ? c.order : [];
+  const origIdx = order[idx];
   c.answered = true;
-  const ok = idx === q.a;
+  const ok = origIdx === q.a;
   if (!choiceDrawn[q.subject].includes(q.index)) choiceDrawn[q.subject].push(q.index);
   if (!choiceStats[q.subject]) choiceStats[q.subject] = { right: 0, wrong: 0, lv: emptyLevelStats() };
   const st = choiceStats[q.subject];
@@ -1532,16 +1612,30 @@ function answerChoice(idx) {
   document.querySelectorAll('#cOptions .k-choice-option').forEach((btn) => {
     const i = Number(btn.dataset.idx);
     btn.disabled = true;
-    if (i === q.a) btn.classList.add('is-right');
+    if (i === c.answerPos) btn.classList.add('is-right');
     if (i === idx && !ok) btn.classList.add('is-wrong');
   });
   const card = $('cCard');
   card.classList.add('is-answered', ok ? 'is-right' : 'is-wrong');
   $('cVerdict').textContent = ok ? '回答正确' : '回答错误';
-  $('cRightAnswer').textContent = String.fromCharCode(65 + q.a);
+  $('cRightAnswer').textContent = c.answerPos >= 0 ? String.fromCharCode(65 + c.answerPos) : '—';
   $('cWhy').innerHTML = kRichText(q.why);
   $('cAnswer').hidden = false;
   $('cNext2').hidden = false;
+  const ch = c.challenge;
+  if (ch.active) {
+    ch.done += 1;
+    if (ok) ch.right += 1;
+    updateChoiceChallengeInfo();
+    if (ch.done >= ch.total) {
+      $('cNext2').hidden = true;
+      finishChoiceChallenge();
+    } else {
+      $('cNext2').textContent = `下 一 题（还剩 ${ch.total - ch.done} 题）`;
+    }
+  } else {
+    $('cNext2').textContent = '下 一 题';
+  }
   const cardBox = $('cCard');
   cardBox.scrollTop = $('cAnswer').offsetTop - 18;
   updateChoiceStat();
@@ -1559,6 +1653,7 @@ function updateChoiceStat() {
   $('kTotalDrawn').textContent = choiceAnswered(0);
 }
 function reviewChoice(it) {
+  cancelChoiceChallenge();
   const q = choiceItemOf(it.subject, it.index);
   if (q) showChoiceQuestion(q);
 }
@@ -1597,6 +1692,7 @@ async function resetChoiceSubject(subject) {
   const meta = SUBJECTS.find((s) => s.id === subject);
   const label = meta ? meta.name : subject;
   if (!(await kConfirm(`重置${label}的选择题记录？已答题目与正确率都会清零。`, { title: '重置选择题记录' }))) return;
+  cancelChoiceChallenge();
   choiceDrawn[subject] = [];
   choiceStats[subject] = { right: 0, wrong: 0, lv: emptyLevelStats() };
   saveChoice();
@@ -1606,6 +1702,12 @@ async function resetChoiceSubject(subject) {
 function bindChoice() {
   $('cNext').addEventListener('click', drawChoice);
   $('cNext2').addEventListener('click', drawChoice);
+  $('cChallenge').addEventListener('click', startChoiceChallenge);
+  $('cChallengeAgain').addEventListener('click', startChoiceChallenge);
+  $('cChallengeExit').addEventListener('click', () => {
+    cancelChoiceChallenge();
+    drawChoice();
+  });
   $('cOptions').addEventListener('click', (e) => {
     const btn = e.target.closest('.k-choice-option');
     if (!btn || btn.disabled) return;
@@ -1620,6 +1722,7 @@ function bindChoice() {
   $('cLevels').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-lv]');
     if (!btn) return;
+    cancelChoiceChallenge();
     state.choice.lv = Number(btn.dataset.lv) || 0;
     $('cLevels').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === btn));
     updateChoiceStat();
@@ -1628,6 +1731,7 @@ function bindChoice() {
     const meta = state.subject === 'all' ? null : SUBJECTS.find((s) => s.id === state.subject);
     const label = meta ? meta.name : '全部科目';
     if (!(await kConfirm(`重置${label}的选择题记录？已答题目与正确率都会清零。`, { title: '重置选择题记录' }))) return;
+    cancelChoiceChallenge();
     choiceSubjects().forEach((id) => {
       choiceDrawn[id] = [];
       choiceStats[id] = { right: 0, wrong: 0, lv: emptyLevelStats() };
@@ -1635,6 +1739,7 @@ function bindChoice() {
     saveChoice();
     state.choice.current = null;
     showChoiceEmpty(true);
+    setChoiceEmptyText(CHOICE_EMPTY_TITLE, CHOICE_EMPTY_SUB);
     if (state.openDrawer) renderChoiceDrawer(state.openDrawer);
     updateChoiceStat();
   });
@@ -1854,6 +1959,7 @@ function switchPage(name) {
   $('kPageChoice').hidden = next !== 'choice';
   state.judge.dragging = false;
   cancelChallenge();
+  cancelChoiceChallenge();
   closeDrawers();
   renderSubjects();
   updateSideFoot();

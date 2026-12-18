@@ -5761,6 +5761,91 @@ function wireIpc() {
     }
   });
 
+  ipcMain.handle('app:update-history', async () => {
+    const current = app.getVersion();
+    const readBundled = () => {
+      try {
+        const raw = JSON.parse(fs.readFileSync(path.join(__dirname, 'renderer', 'update-history.json'), 'utf8').replace(/^\uFEFF/, ''));
+        const list = Array.isArray(raw) ? raw : (Array.isArray(raw.entries) ? raw.entries : []);
+        return list.map((it) => ({
+          version: String((it && it.version) || '').replace(/^v/i, '').trim(),
+          name: String((it && it.name) || ''),
+          date: String((it && it.date) || ''),
+          highlights: Array.isArray(it && it.highlights)
+            ? it.highlights.map((x) => String(x || '').trim()).filter(Boolean)
+            : [],
+          url: String((it && it.url) || '')
+        })).filter((it) => it.version);
+      } catch (e) {
+        appendLog('UPDATE_HISTORY_LOCAL_FAIL', { message: e.message });
+        return [];
+      }
+    };
+    const readHighlights = (body) => {
+      const bullets = [];
+      const plain = [];
+      String(body || '').replace(/\r\n?/g, '\n').split('\n').forEach((line) => {
+        const t = line.trim();
+        if (!t) return;
+        const clean = t.replace(/\*\*/g, '').replace(/^#+\s*/, '').trim();
+        if (!clean) return;
+        if (/^[-*•·]\s+/.test(t)) bullets.push(clean.replace(/^[-*•·]\s+/, '').trim());
+        else if (!/^#/.test(t)) plain.push(clean);
+      });
+      if (bullets.length) return bullets;
+      return plain.length ? [plain.join(' ')] : [];
+    };
+    const parseReleases = (data, from) => {
+      if (!Array.isArray(data)) return null;
+      const entries = data.filter((r) => r && !r.draft && r.tag_name).map((r) => {
+        const version = String(r.tag_name).replace(/^v/i, '').trim();
+        return {
+          version,
+          name: String(r.name || ('高考倒计时 ' + version)),
+          date: String(r.published_at || '').slice(0, 10),
+          highlights: readHighlights(r.body),
+          url: String(r.html_url || '')
+        };
+      }).filter((it) => it.version);
+      return entries.length ? { entries, source: from } : null;
+    };
+    const mergeEntries = (online) => {
+      const map = new Map();
+      (online || []).forEach((it) => map.set(it.version, it));
+      readBundled().forEach((it) => { if (!map.has(it.version)) map.set(it.version, it); });
+      return Array.from(map.values()).sort((a, b) => versionCmp(b.version, a.version));
+    };
+
+    if (isTestBuildApp()) {
+      const entries = mergeEntries([]);
+      appendLog('UPDATE_HISTORY', { source: 'local', count: entries.length, test: true });
+      return { ok: true, current, entries, source: 'local' };
+    }
+
+    let online = null;
+    const gh = parseGitHubRepo(store.updateUrl || DEFAULT_UPDATE_URL);
+    if (gh) {
+      const api = 'https://api.github.com/repos/' + gh.owner + '/' + gh.repo + '/releases?per_page=100';
+      try {
+        online = parseReleases(await fetchJson(api, 7000), 'github');
+      } catch (e) {
+        appendLog('UPDATE_HISTORY_API_FAIL', { message: e.message });
+      }
+      if (!online) {
+        for (const prefix of UPDATE_API_MIRRORS) {
+          try {
+            online = parseReleases(await fetchJson(prefix + api, 7000), 'mirror');
+            if (online) break;
+          } catch { /* 换下一个镜像 */ }
+        }
+      }
+    }
+    const entries = mergeEntries(online ? online.entries : []);
+    const source = online ? online.source : 'local';
+    appendLog('UPDATE_HISTORY', { source, count: entries.length });
+    return { ok: true, current, entries, source };
+  });
+
   ipcMain.handle('app:check-update', async () => {
     // 测试版：返回固定的演示更新，不访问 GitHub 或任何更新源
     if (isTestBuildApp()) {

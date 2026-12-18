@@ -19,7 +19,6 @@
     </div>
     <header class="k-topbar">
       <div class="k-topbar__left">
-        <button class="k-back" id="kBack" title="返回主界面">‹ 返回</button>
         <div class="brand">
           <span class="brand__seal">知</span>
           <span class="brand__text">
@@ -193,6 +192,7 @@
             </div>
             <div class="k-actions">
               <button class="btn-ghost" id="cReset">重置记录</button>
+              <button class="btn-primary" id="cChallenge">挑战 10 题</button>
               <button class="btn-primary" id="cNext">换 一 题</button>
             </div>
           </div>
@@ -204,6 +204,7 @@
               <button type="button" data-lv="2">中等</button>
               <button type="button" data-lv="3">难题</button>
             </div>
+            <span class="k-challenge-info" id="cChallengeInfo" hidden>挑战 0 / 10</span>
           </div>
 
           <div class="k-judge-stage">
@@ -242,6 +243,15 @@
                 </div>
               </div>
               <button class="btn-primary k-judge-next" type="button" id="cNext2" hidden>下 一 题</button>
+              <div class="k-judge-result" id="cChallengeResult" hidden>
+                <div class="k-judge-result__title">挑战完成</div>
+                <div class="k-judge-result__score" id="cChallengeScore">0 / 10</div>
+                <div class="k-judge-result__rate" id="cChallengeRate">正确率 0%</div>
+                <div class="k-judge-result__btns">
+                  <button class="btn-primary" type="button" id="cChallengeAgain">再来一轮</button>
+                  <button class="btn-ghost" type="button" id="cChallengeExit">返回刷题</button>
+                </div>
+              </div>
             </div>
           </div>
         </section>

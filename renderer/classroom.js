@@ -2293,7 +2293,6 @@ function bindStaticEvents() {
   $('btnTimerReset').addEventListener('click', resetTimer);
   $('btnTimerFull').addEventListener('click', enterTimerFullscreen);
   $('btnTimerExit').addEventListener('click', exitTimerFullscreen);
-  $('btnTimerBack').addEventListener('click', () => activateTab('roll'));
   $('timerMode').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-mode]');
     if (btn) setTimerMode(btn.dataset.mode);

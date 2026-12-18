@@ -3247,6 +3247,94 @@ async function checkUpdates(silent) {
   }
 }
 
+/* ---------------- 历史更新公告 / 暂停更新公告 ---------------- */
+function renderUpdateHistory(res) {
+  const list = $('updateHistoryList');
+  const sub = $('updateHistorySub');
+  if (!list) return;
+  list.innerHTML = '';
+  const entries = res && Array.isArray(res.entries) ? res.entries : [];
+  if (!entries.length) {
+    if (sub) sub.textContent = '暂无可展示的更新记录';
+    const empty = document.createElement('div');
+    empty.className = 'update-history__empty';
+    empty.textContent = '暂时无法获取历史公告，请稍后重试。';
+    list.appendChild(empty);
+    return;
+  }
+  if (sub) {
+    sub.textContent = res.source === 'local'
+      ? `离线模式 · 展示内置历史公告（共 ${entries.length} 个版本）`
+      : `共 ${entries.length} 个版本 · 最新 v${entries[0].version}`;
+  }
+  entries.forEach((entry) => {
+    const item = document.createElement('section');
+    item.className = 'update-history__item';
+    const head = document.createElement('div');
+    head.className = 'update-history__head';
+    const ver = document.createElement('b');
+    ver.className = 'update-history__version';
+    ver.textContent = 'v' + entry.version;
+    const date = document.createElement('span');
+    date.className = 'update-history__date';
+    date.textContent = entry.date || '';
+    head.appendChild(ver);
+    head.appendChild(date);
+    item.appendChild(head);
+    const ul = document.createElement('ul');
+    ul.className = 'update-history__list';
+    const items = Array.isArray(entry.highlights) && entry.highlights.length
+      ? entry.highlights
+      : ['本次更新带来了一些改进与修复'];
+    items.forEach((text) => {
+      const li = document.createElement('li');
+      li.textContent = text;
+      ul.appendChild(li);
+    });
+    item.appendChild(ul);
+    if (entry.url) {
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'update-history__link';
+      link.textContent = '查看发布页';
+      link.addEventListener('click', () => bridge.openExternal(entry.url));
+      item.appendChild(link);
+    }
+    list.appendChild(item);
+  });
+}
+
+async function openUpdateHistory() {
+  const modal = $('updateHistoryModal');
+  if (!modal) return;
+  modal.hidden = false;
+  $('updateHistorySub').textContent = '正在获取历史公告…';
+  $('updateHistoryList').innerHTML = '<div class="update-history__empty">正在加载…</div>';
+  try {
+    const res = bridge.getUpdateHistory ? await bridge.getUpdateHistory() : null;
+    renderUpdateHistory(res);
+  } catch (e) {
+    renderUpdateHistory(null);
+  }
+}
+
+function closeUpdateHistory() {
+  const modal = $('updateHistoryModal');
+  if (modal) modal.hidden = true;
+}
+
+function openUpdatePauseNotice() {
+  const ver = $('updatePauseVersion');
+  if (ver) ver.textContent = state.version || '—';
+  const modal = $('updatePauseModal');
+  if (modal) modal.hidden = false;
+}
+
+function closeUpdatePauseNotice() {
+  const modal = $('updatePauseModal');
+  if (modal) modal.hidden = true;
+}
+
 /* ---------------- 彩蛋视频设置 ---------------- */
 const EGG_VIDEO_LABELS = { nyEve: '跨年夜', nyDay: '元旦' };
 
@@ -6249,6 +6337,27 @@ function bindEvents() {
   $('btnWeatherClose').addEventListener('click', closeWeatherDetail);
   $('weatherModal').querySelector('.modal__backdrop').addEventListener('click', closeWeatherDetail);
   $('btnCheckUpdate').addEventListener('click', () => checkUpdates(false));
+  $('btnUpdateHistory').addEventListener('click', openUpdateHistory);
+  $('btnUpdateHistoryClose').addEventListener('click', closeUpdateHistory);
+  document.querySelectorAll('[data-close="updateHistory"]').forEach((el) => {
+    el.addEventListener('click', closeUpdateHistory);
+  });
+  $('btnUpdatePauseNotice').addEventListener('click', openUpdatePauseNotice);
+  $('btnUpdatePauseClose').addEventListener('click', closeUpdatePauseNotice);
+  document.querySelectorAll('[data-close="updatePause"]').forEach((el) => {
+    el.addEventListener('click', closeUpdatePauseNotice);
+  });
+  $('btnPauseCopyEmail').addEventListener('click', async () => {
+    try {
+      const res = bridge.copyText ? await bridge.copyText('3270423617@qq.com') : null;
+      toast(res && res.ok === false ? '复制失败，请手动复制邮箱' : '已复制邮箱 3270423617@qq.com');
+    } catch (e) {
+      toast('复制失败，请手动复制邮箱');
+    }
+  });
+  $('btnPauseOpenIssue').addEventListener('click', () => {
+    bridge.openExternal('https://github.com/luoleiyong/gaokao-countdown/issues/new');
+  });
   $('btnDownloadUpdate').addEventListener('click', async () => {
     const info = state.updateInfo;
     if (!info) return;
@@ -6589,6 +6698,8 @@ function bindEvents() {
       else if (!$('aiAgreementModal').hidden) closeAiAgreementModal();
       else if (!$('agreementModal').hidden) closeAgreementModal();
       else if (!$('eventsModal').hidden) closeEventsModal();
+      else if (!$('updateHistoryModal').hidden) closeUpdateHistory();
+      else if (!$('updatePauseModal').hidden) closeUpdatePauseNotice();
       else if (!$('updateNotesModal').hidden) dismissUpdateNotes();
       else if (!$('updateReadyModal').hidden) hideUpdateReadyDialog();
       else if (!$('settings').hidden) closeSettings();
@@ -6689,6 +6800,7 @@ function createMockBridge() {
       }))
     }),
     checkUpdate: async () => ({ configured: true, ok: true, current: '1.0.0-dev', latest: '1.0.0-dev', hasUpdate: false }),
+    getUpdateHistory: async () => ({ ok: true, current: '1.0.0-dev', entries: [], source: 'local' }),
     downloadUpdate: async () => ({ ok: true }),
     downloadUpdatePackage: async () => ({ ok: false, error: '浏览器预览不支持自动下载' }),
     installUpdate: async () => ({ ok: false, error: '浏览器预览不支持安装' }),

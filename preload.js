@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('gaokao', {
   getWeatherHourly: () => ipcRenderer.invoke('weather:hourly'),
   getWeatherAdvice: () => ipcRenderer.invoke('weather:advice'),
   checkUpdate: () => ipcRenderer.invoke('app:check-update'),
+  getUpdateHistory: () => ipcRenderer.invoke('app:update-history'),
   downloadUpdate: (urls) => ipcRenderer.invoke('app:download-update', urls),
   downloadUpdatePackage: (payload) => ipcRenderer.invoke('app:update-download', payload),
   installUpdate: (filePath) => ipcRenderer.invoke('app:install-update', filePath),

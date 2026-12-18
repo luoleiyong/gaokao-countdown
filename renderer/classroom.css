@@ -609,10 +609,8 @@ body.timer-page .cls { width: 100%; height: 100%; margin: 0; border: none; borde
 body.timer-page .cls-top { display: flex; position: relative; z-index: 40; }
 body.timer-page .cls-timer { position: fixed; inset: 0; z-index: 20; display: flex; padding: 84px 0 18px; }
 body.timer-page .timer-card { height: 100%; }
-body.timer-page .timer-back,
 body.timer-page .timer-bg-btn { display: none; }
 body.timer-page.timer-full .cls-timer { padding-top: 0; }
-body.timer-page.timer-full .timer-back { display: inline-flex; }
 .timer-bg { position: absolute; inset: 0; overflow: hidden; background: var(--bg); }
 .timer-bg__liquid { position: absolute; inset: 0; }
 .timer-blob {
@@ -689,17 +687,6 @@ body[data-skin="bamboo"] .timer-glass {
   border-color: rgba(70, 60, 40, .16);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 12px 30px rgba(70, 60, 40, .14);
 }
-.timer-back {
-  position: absolute;
-  top: 20px; left: 22px;
-  z-index: 6;
-  padding: 8px 16px;
-  border-radius: 999px;
-  color: var(--text);
-  font-size: 12.5px;
-  letter-spacing: .08em;
-}
-.timer-back:hover { color: var(--text); border-color: color-mix(in srgb, var(--gold) 50%, transparent); }
 .timer-mode { display: inline-flex; align-items: center; padding: 3px; border-radius: 999px; }
 .timer-mode button {
   padding: 6px 20px;
@@ -932,7 +919,6 @@ body.timer-done .timer-digit-col b, body.timer-done .timer-colon { color: #e0654
 body.timer-running:not(.timer-full) .timer-digit-col b { opacity: .9; }
 
 /* 全屏：保留大号时间与暂停 / 退出，背景动画继续播放 */
-body.timer-full .timer-back,
 body.timer-full .timer-bg-btn,
 body.timer-full .timer-settings,
 body.timer-full .timer-mode,

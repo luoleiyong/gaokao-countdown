@@ -418,6 +418,44 @@
     </div>
   </div>
 
+  <!-- ======================= 历史更新公告 ======================= -->
+  <div class="modal modal--top" id="updateHistoryModal" hidden>
+    <div class="modal__backdrop" data-close="updateHistory"></div>
+    <div class="modal__box update-notice-box" role="dialog" aria-modal="true" aria-labelledby="updateHistoryTitle">
+      <header class="update-notice-box__head">
+        <div>
+          <h2 class="update-notice-box__title" id="updateHistoryTitle">历史更新公告</h2>
+          <p class="update-notice-box__sub" id="updateHistorySub">正在获取历史公告…</p>
+        </div>
+        <button class="win-btn" id="btnUpdateHistoryClose" type="button" title="关闭">×</button>
+      </header>
+      <div class="update-history-list" id="updateHistoryList"></div>
+    </div>
+  </div>
+
+  <!-- ======================= 暂停更新公告 ======================= -->
+  <div class="modal modal--top" id="updatePauseModal" hidden>
+    <div class="modal__backdrop" data-close="updatePause"></div>
+    <div class="modal__box update-notice-box update-pause-box" role="dialog" aria-modal="true" aria-labelledby="updatePauseTitle">
+      <header class="update-notice-box__head">
+        <div class="update-notice-box__title-row">
+          <span class="update-pause-badge">公告</span>
+          <h2 class="update-notice-box__title" id="updatePauseTitle">暂停更新公告</h2>
+        </div>
+        <button class="win-btn" id="btnUpdatePauseClose" type="button" title="关闭">×</button>
+      </header>
+      <div class="update-pause-body">
+        <p>即日起暂停「高考倒计时」的版本更新，恢复时间另行通知。已安装的版本可以继续正常使用，原有数据不受影响。</p>
+        <p>如遇 bug，请向作者反馈：邮箱 <b>3270423617@qq.com</b>，或在 GitHub 提交 Issue。反馈时请尽量附上版本号、操作步骤和问题现象。</p>
+      </div>
+      <div class="update-pause-actions">
+        <button class="btn-ghost" id="btnPauseCopyEmail" type="button">复制邮箱</button>
+        <button class="btn-primary" id="btnPauseOpenIssue" type="button">提交 Issue</button>
+      </div>
+      <p class="update-pause-tip">当前版本 v<span id="updatePauseVersion">—</span> · 反馈时请附上版本号</p>
+    </div>
+  </div>
+
   <!-- ======================= 更新内容 ======================= -->
   <div class="modal" id="updateNotesModal" hidden>
     <div class="modal__backdrop" data-close="updateNotes"></div>
@@ -708,6 +746,23 @@
           <button class="btn-primary btn-wide setting-action" id="btnDownloadUpdate" hidden>下载新版本</button>
           <a class="repo-link" id="manualDownloadLink" href="#" hidden>手动下载安装包（浏览器打开）</a>
           <a class="repo-link" id="repoLink" href="#">代码库 · github.com/luoleiyong/gaokao-countdown</a>
+
+          <div class="update-notices">
+            <button class="update-notice-entry" id="btnUpdateHistory" type="button">
+              <span class="update-notice-entry__main">
+                <b>历史更新公告</b>
+                <i>查看历史版本的更新内容</i>
+              </span>
+              <span class="update-notice-entry__arrow" aria-hidden="true">›</span>
+            </button>
+            <button class="update-notice-entry update-notice-entry--pause" id="btnUpdatePauseNotice" type="button">
+              <span class="update-notice-entry__main">
+                <b>暂停更新公告</b>
+                <i>版本更新已暂停，如遇 bug 可向作者反馈</i>
+              </span>
+              <span class="update-notice-entry__arrow" aria-hidden="true">›</span>
+            </button>
+          </div>
 
           <div class="update-prefs">
             <div class="update-pref">

@@ -567,6 +567,7 @@ async function init() {
 
   $('kDraw').addEventListener('click', () => beginDraw(false));
   $('kDraw10').addEventListener('click', () => beginDraw(true));
+  $('kBack').addEventListener('click', () => bridge.closeKnowledge());
   bindAi();
   bindKConfirm();
 

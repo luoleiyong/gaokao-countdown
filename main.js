@@ -5809,15 +5809,10 @@ function wireIpc() {
       }).filter((it) => it.version);
       return entries.length ? { entries, source: from } : null;
     };
-    const mergeEntries = (online) => {
-      const map = new Map();
-      (online || []).forEach((it) => map.set(it.version, it));
-      readBundled().forEach((it) => { if (!map.has(it.version)) map.set(it.version, it); });
-      return Array.from(map.values()).sort((a, b) => versionCmp(b.version, a.version));
-    };
+    const sortEntries = (list) => list.slice().sort((a, b) => versionCmp(b.version, a.version));
 
     if (isTestBuildApp()) {
-      const entries = mergeEntries([]);
+      const entries = sortEntries(readBundled());
       appendLog('UPDATE_HISTORY', { source: 'local', count: entries.length, test: true });
       return { ok: true, current, entries, source: 'local' };
     }
@@ -5825,22 +5820,23 @@ function wireIpc() {
     let online = null;
     const gh = parseGitHubRepo(store.updateUrl || DEFAULT_UPDATE_URL);
     if (gh) {
-      const api = 'https://api.github.com/repos/' + gh.owner + '/' + gh.repo + '/releases?per_page=100';
+      const api = 'https://api.github.com/repos/' + gh.owner + '/' + gh.repo + '/releases?per_page=100&t=' + Date.now();
+      const noCache = { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' };
       try {
-        online = parseReleases(await fetchJson(api, 7000), 'github');
+        online = parseReleases(await fetchJson(api, 7000, noCache), 'github');
       } catch (e) {
         appendLog('UPDATE_HISTORY_API_FAIL', { message: e.message });
       }
       if (!online) {
         for (const prefix of UPDATE_API_MIRRORS) {
           try {
-            online = parseReleases(await fetchJson(prefix + api, 7000), 'mirror');
+            online = parseReleases(await fetchJson(prefix + api, 7000, noCache), 'mirror');
             if (online) break;
           } catch { /* 换下一个镜像 */ }
         }
       }
     }
-    const entries = mergeEntries(online ? online.entries : []);
+    const entries = online ? sortEntries(online.entries) : sortEntries(readBundled());
     const source = online ? online.source : 'local';
     appendLog('UPDATE_HISTORY', { source, count: entries.length });
     return { ok: true, current, entries, source };
